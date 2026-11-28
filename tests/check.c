@@ -645,10 +645,13 @@ static void verb_field(void *ctx, int depth, char **keys, const char *v) {
     if (depth == 2 && !strcmp(keys[0], "today") && !strcmp(keys[1], "key"))
         o->today = !strncmp(v, "artist ", 7);
 }
-/* q2-mixtape mix with args (a shell's words) under ROOT, its JSON walked into o: its exit code. */
+/* q2-mixtape mix with args (a shell's words) under ROOT, its JSON walked into o: its exit code (not
+ * 0 on any sanitizer's report). */
 static int verb(const char *args, verb_t *o) {
     char cmd[2048], *out = calloc(1, 1 << 20);
-    snprintf(cmd, sizeof cmd, "MIXTAPE_ROOT=" ROOT " build/host/q2-mixtape mix %s 2>/dev/null",
+    snprintf(cmd, sizeof cmd,
+             "UBSAN_OPTIONS=halt_on_error=1 MIXTAPE_ROOT=" ROOT
+             " build/host/q2-mixtape mix %s 2>/dev/null",
              args);
     FILE *p = popen(cmd, "r");
     CHECK(p && out);
@@ -693,6 +696,11 @@ static void check_verb(void) {
     CHECK(!verb("lastfm", &w) && !strcmp(w.name, "Last.fm Similar Artists") && w.n);
     verb_ids(args, sizeof args, "lastfm reroll", &w); /* asked again: this process has no picks */
     CHECK(!verb(args, &w) && w.n);
+    verb_ids(args, sizeof args, "lastfm save", &w); /* saved with none */
+    CHECK(!verb(args, &w) && w.saved && strstr(w.said, "Last.fm Similar Artists Mixtape 20"));
+    CHECK(!verb("listenbrainz", &w) && w.n);
+    verb_ids(args, sizeof args, "listenbrainz save", &w);
+    CHECK(!verb(args, &w) && w.saved && strstr(w.said, "ListenBrainz Picks Mixtape 20"));
     CHECK(!verb("played", &w) && w.n == MX_MAX && !strcmp(w.name, "Most Played"));
     CHECK(verb("bogus", &w) == 2 && verb("deep save", &w) == 2 &&
           verb("deep reroll 1 x", &w) == 2 && verb("recent 0 save 1", &w) == 2 &&

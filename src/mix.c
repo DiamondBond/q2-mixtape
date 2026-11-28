@@ -379,7 +379,8 @@ static int first(item_t *items, int ni, unsigned key, int title) {
  * the songs played least first. Each item a song matched is marked. */
 void mx_items(song_t *v, int n, item_t *items, int ni, int kind) {
     int lb = kind == MIX_LB;
-    qsort(items, (size_t)ni, sizeof *items, lb ? by_title : by_item_artist);
+    if (ni) /* none: a mix made again from its ids, in a process that never asked */
+        qsort(items, (size_t)ni, sizeof *items, lb ? by_title : by_item_artist);
     for (int j = 0; j < ni; ++j) items[j].matched = 0;
     for (int i = 0; i < n; ++i) {
         song_t *s = &v[i];
