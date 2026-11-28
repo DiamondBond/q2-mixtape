@@ -711,10 +711,11 @@ static void page_mix(rep_t *r, const char *arg) {
 /* An action's mix: ctx's gen is the mix's own. */
 static int ours(const char *ctx) { return atoi(ctx) == mx.gen && mx.len && !mx.pending; }
 
-/* A request's stamp for Q2 Pod, new each time: the time and a count. */
+/* A request's stamp for Q2 Pod, new each time: the time, the process (the mix verb's saves are
+ * another's) and a count. */
 static int stamp(char *o, size_t room) {
     static unsigned seq;
-    return snprintf(o, room, "%lx%u", (unsigned long)time(0), ++seq);
+    return snprintf(o, room, "%lx%xp%u", (unsigned long)time(0), (unsigned)getpid(), ++seq);
 }
 
 /* ctx's mix as an .m3u into *out (freed by the caller): its length, or 0 with r's message saying

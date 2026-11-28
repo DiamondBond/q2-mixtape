@@ -46,10 +46,11 @@ const char *R(const char *path) {
     return b;
 }
 
-/* path written whole: a temp beside it, then renamed over it. 1 when it was. */
+/* path written whole: a temp beside it, then renamed over it. 1 when it was. The temp is this
+ * process's own, as the mix verb (another process) may write the same file as the app. */
 int put_file(const char *path, const void *data, size_t n) {
-    char tmp[PATH_ROOM + 8];
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    char tmp[PATH_ROOM + 24];
+    snprintf(tmp, sizeof tmp, "%s.%d.tmp", path, (int)getpid());
     FILE *f = fopen(tmp, "wb");
     int ok = f && fwrite(data, 1, n, f) == n;
     if (f && (fflush(f) || fsync(fileno(f)))) ok = 0;
