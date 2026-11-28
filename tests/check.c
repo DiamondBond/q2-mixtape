@@ -622,6 +622,82 @@ static void check_net(void) {
     setenv("MIXTAPE_NET", url, 1);
 }
 
+/* ---- The mix verb, beside the app -------------------------------------------------------- */
+
+typedef struct {
+    char key[48], said[200], name[160], recent[160];
+    unsigned id[MX_MAX];
+    int n, paths, today;
+} verb_t;
+static void verb_field(void *ctx, int depth, char **keys, const char *v) {
+    verb_t *o = ctx;
+    if (!v) return;
+    if (depth == 1 && !strcmp(keys[0], "key")) snprintf(o->key, sizeof o->key, "%s", v);
+    if (depth == 1 && !strcmp(keys[0], "said")) snprintf(o->said, sizeof o->said, "%s", v);
+    if (depth == 1 && !strcmp(keys[0], "name")) snprintf(o->name, sizeof o->name, "%s", v);
+    if (depth == 2 && !strcmp(keys[0], "songs") && !strcmp(keys[1], "id") && o->n < MX_MAX)
+        o->id[o->n++] = (unsigned)atoi(v);
+    if (depth == 2 && !strcmp(keys[0], "songs") && !strcmp(keys[1], "path"))
+        o->paths += !strncmp(v, "/mnt/mmc/", 9);
+    if (depth == 2 && !strcmp(keys[0], "recent") && !strcmp(keys[1], "name") && !o->recent[0])
+        snprintf(o->recent, sizeof o->recent, "%s", v);
+    if (depth == 2 && !strcmp(keys[0], "today") && !strcmp(keys[1], "key"))
+        o->today = !strncmp(v, "artist ", 7);
+}
+/* q2-mixtape mix with args (a shell's words) under ROOT, its JSON walked into o: its exit code. */
+static int verb(const char *args, verb_t *o) {
+    char cmd[2048], *out = calloc(1, 1 << 20);
+    snprintf(cmd, sizeof cmd, "MIXTAPE_ROOT=" ROOT " build/host/q2-mixtape mix %s 2>/dev/null",
+             args);
+    FILE *p = popen(cmd, "r");
+    CHECK(p && out);
+    size_t k = fread(out, 1, (1 << 20) - 1, p);
+    int status = pclose(p);
+    memset(o, 0, sizeof *o);
+    CHECK(!k || json_walk(out, verb_field, o));
+    free(out);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+static void verb_ids(char *o, size_t room, const char *head, const verb_t *v) {
+    int k = snprintf(o, room, "%s", head);
+    for (int i = 0; i < v->n; ++i) k += snprintf(o + k, room - (size_t)k, " %u", v->id[i]);
+}
+
+/* What Deck asks while the app runs: a mix made (and recorded), re-rolled (not recorded), saved
+ * as the page saves; from a song's path; the menu; and a bad ask refused. */
+static void check_verb(void) {
+    verb_t v, w;
+    char args[1024];
+    CHECK(!verb("deep", &v) && !strcmp(v.key, "deep") && !strcmp(v.name, "Deep Cuts") && v.n >= 2 &&
+          v.paths == v.n && !v.said[0]);
+    CHECK(!verb("", &w) && w.today && !strcmp(w.recent, "Deep Cuts"));
+    char *recent = slurp(ROOT "/mnt/mmc/.mixtape/recent", 0), *now;
+    verb_ids(args, sizeof args, "deep reroll", &v);
+    CHECK(!verb(args, &w) && !strcmp(w.key, "deep") && w.n && memcmp(w.id, v.id, sizeof v.id));
+    CHECK((now = slurp(ROOT "/mnt/mmc/.mixtape/recent", 0)) &&
+          !strcmp(now, recent)); /* a re-roll isn't made */
+    free(now);
+    free(recent);
+    verb_ids(args, sizeof args, "deep save", &v);
+    CHECK(!verb(args, &w) && strstr(w.said, "Deep Cuts Mixtape 20") &&
+          strstr(w.said, "joins Playlists"));
+    char *lib = slurp(ROOT "/tmp/q2-mixtape.library", 0);
+    CHECK(lib && strchr(lib, 'p') < strchr(lib, '\n') && /* the stamp names its process */
+          strstr(lib, "\nadd /mnt/mmc/_explaylist_data/Deep Cuts Mixtape 20"));
+    free(lib);
+    CHECK(!verb("artist '/mnt/mmc/Music/Artist 5/Album 5/03 Song 53.flac'", &w) &&
+          !strcmp(w.name, "Artist 5 and friends") && w.n);
+    CHECK(!verb("song /mnt/mmc/nowhere.flac", &w) && !w.n &&
+          !strcmp(w.said, "That song isn't in the Library now"));
+    CHECK(!verb("lastfm", &w) && !strcmp(w.name, "Last.fm Similar Artists") && w.n);
+    verb_ids(args, sizeof args, "lastfm reroll", &w); /* asked again: this process has no picks */
+    CHECK(!verb(args, &w) && w.n);
+    CHECK(!verb("played", &w) && w.n == MX_MAX && !strcmp(w.name, "Most Played"));
+    CHECK(verb("bogus", &w) == 2 && verb("deep save", &w) == 2 &&
+          verb("deep reroll 1 x", &w) == 2 && verb("recent 0 save 1", &w) == 2 &&
+          verb("album", &w) == 2);
+}
+
 /* ---- The app, over its socket ------------------------------------------------------------- */
 
 typedef struct {
@@ -1026,6 +1102,13 @@ static void check_app(void) {
     ask(ROOT, &r, "mix\tshuffle");
     for (int i = 0; i < nwas; ++i) again += find(&r, was[i]) > 0;
     CHECK(find(&r, "Play Mixtape") == 0 && again <= 1);
+    /* the mix verb meanwhile: the page's mix stays the page's */
+    snprintf(gen, sizeof gen, "%s", r.f[0][4]);
+    nwas = mix_titles(&r, was);
+    check_verb();
+    ask(ROOT, &r, "mix\tshuffle");
+    CHECK(!strcmp(r.f[0][4], gen) && mix_titles(&r, bk) == nwas);
+    for (int i = 0; i < nwas; ++i) CHECK(!strcmp(bk[i], was[i]));
 
     ask(ROOT, &r, "scan");
     CHECK(!strcmp(r.f[0][2], "Songs heard") && !strcmp(r.f[0][3], "40,000 of 50,000") &&

@@ -167,5 +167,6 @@ void net_listenbrainz(const char *user, net_t *out);
 
 /* app.c */
 int serve(void);
+int mix_main(int argc, char **argv);
 
 #endif

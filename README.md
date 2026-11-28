@@ -73,9 +73,23 @@ If your music lives on the computer laid out as on the card, run it on that fold
 
 On the card, in `.mixtape/`: `profiles` (what was heard), `accounts` (your usernames), `length` (Mix Length), `recent` (Recent Mixes) and `play.m3u` (the mix playing). Updates keep them. Saved mixes go to `_explaylist_data/`, as Q2 Pod's playlists do. Removing the app removes `.mixtape/`, profiles included: keep a copy if you'd rather not hear the library again.
 
+## For other apps
+
+`q2-mixtape mix` makes the mixes for another card app, such as [Deck](https://github.com/DiamondBond/q2-deck), and prints them as JSON: the same mixes, made by the same code, with no page. The line `mix=1` in `q2app` says the Mixtape on the card has it.
+
+| Run | Prints |
+| --- | --- |
+| `q2-mixtape mix` | Your mix for the day, Recent Mixes, whether a Last.fm and a ListenBrainz username are set, and how many songs are heard |
+| `q2-mixtape mix MIX` | A new mix: its key, its name, and its songs (id, path on the card, title, artist, length) or why there are none |
+| `q2-mixtape mix MIX reroll ID…` | That mix (its key and its songs' ids) re-rolled, as **Re-roll** with nothing struck |
+| `q2-mixtape mix MIX save ID…` | That mix saved as **Save as Playlist** saves it, and what the page would say |
+| `q2-mixtape mix played` | Most Played's songs, with their plays |
+
+`MIX` is `shuffle`, `forgotten`, `never`, `deep`, `lastfm`, `listenbrainz`, `recent N` (Recent Mixes' entry, 0 the newest), a key a mix printed, or `song`, `album` or `artist` and a song's path on the card (`/mnt/mmc/…`): a mix like the song, its album or its artist, as **More Like This** makes them. A new mix goes into Recent Mixes; a re-roll does not. It may run while Mixtape's page is open: the two share only the card's files, each written whole. A wrong ask exits with 2.
+
 ## Building
 
-`make` builds `dist/mixtape.zip` with clang and ld.lld for the Q2 (mipsel, glibc 2.28), from the Q2 sysroot in `~/.cache/q2/sysroot` and the Q2's own libcurl and libsqlite3, which it takes from a Q2 Pod build's `rootfs.squashfs` (`make ROOTFS=…`; needs unsquashfs). `make LASTFM_API_KEY=…` builds a Last.fm key in; never commit one. `python3 tools/icons.py` draws the icons (`icon.png`, `icon-40.png` and Home's `pane.png`; needs Pillow). `make check` runs the checks on the host under ASan and UBSan (needs the sqlite3 and libcurl headers, ffmpeg, Python 3 and numpy): a synthetic 50,000-song library through every mix, the app over its socket, real listening through ffmpeg, Last.fm and ListenBrainz against a local server, and the desktop indexer against the C.
+`make` builds `dist/mixtape.zip` with clang and ld.lld for the Q2 (mipsel, glibc 2.28), from the Q2 sysroot in `~/.cache/q2/sysroot` and the Q2's own libcurl and libsqlite3, which it takes from a Q2 Pod build's `rootfs.squashfs` (`make ROOTFS=…`; needs unsquashfs). `make LASTFM_API_KEY=…` builds a Last.fm key in; never commit one. `python3 tools/icons.py` draws the icons (`icon.png`, `icon-40.png` and Home's `pane.png`; needs Pillow). `make check` runs the checks on the host under ASan and UBSan (needs the sqlite3 and libcurl headers, ffmpeg, Python 3 and numpy): a synthetic 50,000-song library through every mix, the app over its socket and its mix verb beside it, real listening through ffmpeg, Last.fm and ListenBrainz against a local server, and the desktop indexer against the C.
 
 ## Licence
 

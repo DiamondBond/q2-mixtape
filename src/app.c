@@ -445,30 +445,38 @@ static void recent_add(void) {
     put_file(R(RECENT_FILE), text, (size_t)k);
 }
 
-/* Recent Mixes' entry n made into mx again: the same songs, relinked by id, so nothing is crafted
- * and nothing recorded. */
+/* The mix of key made into mx again from its n songs' ids, relinked, so nothing is crafted and
+ * nothing recorded. 0, with mx.said, when it can't be. */
+static int reopen(const char *key, const unsigned *id, int n) {
+    unsigned h = 0;
+    if (!lib_load(1)) {
+        snprintf(mx.said, sizeof mx.said, "No Library yet: run Update Library");
+        return 0;
+    }
+    snprintf(mx.key, sizeof mx.key, "%s", key);
+    mx.kind = kind_of(mx.key, &h), mx.len = n;
+    memcpy(mx.id, id, (size_t)n * sizeof *id);
+    for (int i = 0; i < lib.n; ++i) lib.v[i].flags = 0; /* as a craft starts */
+    if (!relink()) {
+        mx.len = 0;
+        if (!mx.said[0])
+            snprintf(mx.said, sizeof mx.said, "Some of its songs have left the Library");
+        return 0;
+    }
+    rows_fetch();
+    return 1;
+}
+
+/* Recent Mixes' entry n made into mx again. */
 static void recall(int n) {
     recent_t m[RECENT_MAX];
     int have = recent_read(m);
-    unsigned h = 0;
     mx.recent = mx.len = mx.pending = mx.seeded = 0, mx.said[0] = mx.name[0] = 0, ++mx.gen;
     memset(mx.struck, 0, sizeof mx.struck);
     if (n < 0 || n >= have)
         snprintf(mx.said, sizeof mx.said, "That mix has left Recent Mixes");
-    else if (!lib_load(1))
-        snprintf(mx.said, sizeof mx.said, "No Library yet: run Update Library");
-    else {
-        snprintf(mx.key, sizeof mx.key, "%s", m[n].key);
-        mx.kind = kind_of(mx.key, &h), mx.len = m[n].n;
-        memcpy(mx.id, m[n].id, sizeof mx.id);
-        for (int i = 0; i < lib.n; ++i) lib.v[i].flags = 0; /* as a craft starts */
-        if (!relink()) {
-            mx.len = 0;
-            if (!mx.said[0])
-                snprintf(mx.said, sizeof mx.said, "Some of its songs have left the Library");
-        } else
-            rows_fetch(), mx.recent = n + 1;
-    }
+    else if (reopen(m[n].key, m[n].id, m[n].n))
+        mx.recent = n + 1;
 }
 
 /* The mix for arg made anew into mx: Last.fm's and ListenBrainz's asked for first, unless again
@@ -869,21 +877,25 @@ static void act_save(rep_t *r, const char *ctx) {
 
 /* ---- Pages -------------------------------------------------------------------------------- */
 
-static void page_menu(rep_t *r) {
-    /* Today's Mix: the day (its number, so it changes at midnight) picks one of the top artists by
-     * plays, and the mix is From an Artist's. Plays as last read, as the list pages have them. */
+/* Today's Mix: the day (its number, so it changes at midnight) picks one of the top artists by
+ * plays, and the mix is From an Artist's. Plays as last read, as the list pages have them. Its
+ * row's title, subtitle and mix (day[32], sub[64], key[24]); 0 when there is none. */
+static int today_row(char *day, char *sub, char *key) {
     time_t now = time(0);
     struct tm t = *localtime(&now);
     unsigned seed =
         lib_load(0) ? mx_day_artist(lib.v, lib.n, (int)((now + t.tm_gmtoff) / 86400)) : 0;
     const group_t *g = seed ? group_of(lib.artists, lib.nartists, seed) : 0;
-    if (g) {
-        char day[32], dsub[64], c[24];
-        strftime(day, sizeof day, "Your mix for %A", &t);
-        snprintf(dsub, sizeof dsub, "Like %.*s", cut(lib_str(g->name), 38), lib_str(g->name));
-        snprintf(c, sizeof c, "artist %08x", seed);
-        row(r, "list", "mix", day, dsub, c);
-    }
+    if (!g) return 0;
+    strftime(day, 32, "Your mix for %A", &t);
+    snprintf(sub, 64, "Like %.*s", cut(lib_str(g->name), 38), lib_str(g->name));
+    snprintf(key, 24, "artist %08x", seed);
+    return 1;
+}
+
+static void page_menu(rep_t *r) {
+    char day[32], dsub[64], c[24];
+    if (today_row(day, dsub, c)) row(r, "list", "mix", day, dsub, c);
     row(r, "list", "mix", "Shuffle", "Any songs from your Library", "shuffle");
     row(r, "list", "played", "Most Played", "Your most played songs", "");
     row(r, "list", "mix", "Forgotten Favourites", "Loved or played a lot, but not lately",
@@ -919,17 +931,23 @@ static void page_online(rep_t *r) {
 }
 
 /* Recent Mixes: the last five mixes made, newest first; Centre on one opens it again. */
+/* Recent Mixes' entry i's row: title[160], sub[64] and its mix, key[24]. */
+static void recent_row(const recent_t *e, int i, char *title, char *sub, char *key) {
+    char day[16];
+    time_t when = (time_t)e->when;
+    tape_name(title, 160, e->key, e->name);
+    strftime(day, sizeof day, "%Y-%m-%d", localtime(&when));
+    snprintf(sub, 64, "%d song%s \xc2\xb7 %s", e->n, e->n == 1 ? "" : "s", day);
+    snprintf(key, 24, "recent %d", i);
+}
+
 static void page_recent(rep_t *r) {
     recent_t m[RECENT_MAX];
     int n = recent_read(m);
     if (!n) info(r, "No mixes made yet", "");
     for (int i = 0; i < n; ++i) {
-        char title[160], sub[64], c[24], day[16];
-        time_t when = (time_t)m[i].when;
-        tape_name(title, sizeof title, m[i].key, m[i].name);
-        strftime(day, sizeof day, "%Y-%m-%d", localtime(&when));
-        snprintf(sub, sizeof sub, "%d song%s \xc2\xb7 %s", m[i].n, m[i].n == 1 ? "" : "s", day);
-        snprintf(c, sizeof c, "recent %d", i);
+        char title[160], sub[64], c[24];
+        recent_row(&m[i], i, title, sub, c);
         row(r, "list", "mix", title, sub, c);
     }
 }
@@ -1005,19 +1023,27 @@ static int by_plays(const void *a, const void *b) {
     return x->plays != y->plays ? (int)y->plays - (int)x->plays : x->recency - y->recency;
 }
 
-/* Most Played: the songs with a count, the most played first (the newest first among equals),
- * a window of ROWS from the cursor. Q2 Pod keeps 512 counts, read again for the first window only,
- * so the later ones follow the same order. */
+/* The songs with a count, into lib.v, the most played first (the newest first among equals), and
+ * their number in *n; 0 without the memory. Freed by the caller. */
+static int *most_played(int *n) {
+    int *o = malloc((size_t)(lib.n + 1) * sizeof *o);
+    *n = 0;
+    for (int i = 0; o && i < lib.n; ++i)
+        if (lib.v[i].plays) o[(*n)++] = i;
+    if (o) qsort(o, (size_t)*n, sizeof *o, by_plays);
+    return o;
+}
+
+/* Most Played: the songs with a count, the most played first, a window of ROWS from the cursor.
+ * Q2 Pod keeps 512 counts, read again for the first window only, so the later ones follow the
+ * same order. */
 static void page_played(rep_t *r, const char *cursor) {
     if (!lib_load(!atoi(cursor))) {
         info(r, "No Library yet: run Update Library", "");
         return;
     }
-    int off = atoi(cursor), n = 0, *o = malloc((size_t)(lib.n + 1) * sizeof *o);
+    int off = atoi(cursor), n, *o = most_played(&n);
     if (!o) return;
-    for (int i = 0; i < lib.n; ++i)
-        if (lib.v[i].plays) o[n++] = i;
-    qsort(o, (size_t)n, sizeof *o, by_plays);
     if (!n) info(r, "Play some music first", "This list is made from play counts");
     void *db = db_open();
     int i = off;
@@ -1140,6 +1166,15 @@ static void page_account(rep_t *r, int lb) {
             lb ? "listenbrainz" : "lastfm");
 }
 
+/* The library's song at path, by its key in memory (songtable has no index on paths); -1 for
+ * none. */
+static int song_at(const char *path) {
+    unsigned long long key = prof_key(path);
+    for (int i = 0; i < lib.n; ++i)
+        if (lib.v[i].pkey == key) return i;
+    return -1;
+}
+
 /* Now Playing's ⋯ while a Mixtape plays (q2app's more=): mixes like the song playing, its album
  * and its artist. */
 static void page_more(rep_t *r) {
@@ -1147,12 +1182,7 @@ static void page_more(rep_t *r) {
     FILE *f = fopen(R(PLAYING), "rb");
     if (f && fgets(path, sizeof path, f)) path[strcspn(path, "\r\n")] = 0;
     if (f) fclose(f);
-    int at = -1;
-    if (path[0] && lib_load(0)) { /* by its key in memory: songtable has no index on paths */
-        unsigned long long key = prof_key(path);
-        for (int i = 0; i < lib.n && at < 0; ++i)
-            if (lib.v[i].pkey == key) at = i;
-    }
+    int at = path[0] && lib_load(0) ? song_at(path) : -1;
     unsigned id = at >= 0 ? lib.v[at].id : 0;
     char title[128] = "", artist[128] = "", p[1024];
     void *db = at >= 0 ? db_open() : 0;
@@ -1234,6 +1264,173 @@ static void handle(char **a, int n, rep_t *r) {
         scan_stop();
     else
         snprintf(r->status, sizeof r->status, "unsupported");
+}
+
+/* ---- The mix verb ------------------------------------------------------------------------- */
+
+/* q2-mixtape mix: the mixes for another card app (Deck), as JSON on stdout, made by what the pages
+ * use (README's For other apps). It may run while the app does and shares only the card's files
+ * with it: a new mix goes into Recent Mixes and a save into Playlists as the pages' do, each file
+ * written whole. The app's socket, covers, queue and state are left alone. */
+
+static void jstr(const char *s) {
+    putchar('"');
+    for (; *s; ++s) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\')
+            printf("\\%c", c);
+        else if (c < ' ')
+            printf("\\u%04x", c);
+        else
+            putchar(c);
+    }
+    putchar('"');
+}
+
+/* A song: songtable's id, its path on the card ("" when it isn't there), title, artist, length
+ * in seconds (0 unknown) and, for Most Played, its plays. */
+static void song_json(unsigned id, const char *path, const char *title, const char *artist, int sec,
+                      int plays) {
+    printf("{\"id\":%u,\"path\":", id), jstr(path);
+    printf(",\"title\":"), jstr(title), printf(",\"artist\":"), jstr(artist);
+    printf(",\"sec\":%d", sec);
+    if (plays) printf(",\"plays\":%d", plays);
+    putchar('}');
+}
+
+static void mix_json(void) {
+    char name[160];
+    tape_name(name, sizeof name, mx.key, mx.name);
+    printf("{\"key\":"), jstr(mx.key), printf(",\"name\":"), jstr(mx.len ? name : "");
+    printf(",\"said\":"), jstr(mx.len ? "" : mx.said), printf(",\"songs\":[");
+    for (int i = 0; i < mx.len; ++i)
+        fputs(i ? "," : "", stdout), song_json(mx.id[i], mx.row[i].path, mx.row[i].title,
+                                               mx.row[i].artist, mx.row[i].sec, 0);
+    printf("]}\n");
+}
+
+/* The menu's rows that change: Your mix for the day, Recent Mixes, the accounts set, and how many
+ * of the Library's songs are heard. */
+static void menu_json(void) {
+    char day[32], sub[64], key[24], title[160], user[80];
+    recent_t m[RECENT_MAX];
+    int n = recent_read(m), songs = lib_load(1), heard = 0;
+    for (int i = 0; i < songs; ++i) heard += profs_find(&lib.profs, lib.v[i].pkey) != 0;
+    printf("{\"today\":");
+    if (today_row(day, sub, key))
+        printf("{\"name\":"), jstr(day), printf(",\"sub\":"), jstr(sub), printf(",\"key\":"),
+            jstr(key), putchar('}');
+    else
+        printf("null");
+    printf(",\"recent\":[");
+    for (int i = 0; i < n; ++i) {
+        recent_row(&m[i], i, title, sub, key);
+        printf("%s{\"name\":", i ? "," : ""), jstr(title), printf(",\"sub\":"), jstr(sub);
+        printf(",\"key\":"), jstr(key), putchar('}');
+    }
+    account(0, user, sizeof user);
+    printf("],\"lastfm\":%s", user[0] ? "true" : "false");
+    account(1, user, sizeof user);
+    printf(",\"listenbrainz\":%s,\"heard\":%d,\"songs\":%d}\n", user[0] ? "true" : "false", heard,
+           songs);
+}
+
+static void played_json(void) {
+    int n = 0, k = 0, *o = lib_load(1) ? most_played(&n) : 0;
+    void *db = n ? db_open() : 0;
+    printf("{\"key\":\"played\",\"name\":\"Most Played\",\"said\":");
+    jstr(!lib.n ? "No Library yet: run Update Library"
+         : !o   ? "Not enough memory"
+         : !n   ? "Play some music first"
+                : "");
+    printf(",\"songs\":[");
+    for (int i = 0; db && i < n; ++i) {
+        char path[1024], title[128], artist[128];
+        const song_t *s = &lib.v[o[i]];
+        if (song_text(db, s->id, path, sizeof path, title, sizeof title, artist, sizeof artist))
+            fputs(k++ ? "," : "", stdout), song_json(s->id, path, title, artist, s->sec, s->plays);
+    }
+    printf("]}\n");
+    if (db) db_close(db);
+    free(o);
+}
+
+static int usage(void) {
+    fputs("usage: q2-mixtape mix [played | MIX [reroll | save ID...]]\n"
+          "MIX: shuffle, forgotten, never, deep, lastfm, listenbrainz, recent N,\n"
+          "     song ID|PATH, album HEX|PATH, artist HEX|PATH\n",
+          stderr);
+    return 2;
+}
+
+/* argv: what follows "mix". The menu with nothing; a mix made, as its page makes it; with reroll
+ * and its songs' ids, that mix re-rolled (nothing struck); with save, saved as its page saves it.
+ * A song's path for song, album or artist makes the mix from it, its album or its artist, as More
+ * Like This does. */
+int mix_main(int argc, char **argv) {
+    static rep_t r;
+    char key[48], gen[16];
+    unsigned ids[MX_MAX], h;
+    int i = 1, n = 0;
+    length_read();
+    if (!argc) return menu_json(), 0;
+    if (argc == 1 && !strcmp(argv[0], "played")) return played_json(), 0;
+    const char *kind = argv[0];
+    int seed = !strcmp(kind, "song") || !strcmp(kind, "album") || !strcmp(kind, "artist");
+    if (!seed && strcmp(kind, "recent"))
+        snprintf(key, sizeof key, "%s", kind);
+    else if (argc < 2)
+        return usage();
+    else if (i = 2, seed && argv[1][0] == '/') {
+        int at = lib_load(1) ? song_at(argv[1]) : -1;
+        const song_t *s = at >= 0 ? &lib.v[at] : 0;
+        unsigned artist = s ? (s->artist ? s->artist : s->album_artist) : 0;
+        if (!s || (kind[1] == 'r' && !artist)) {
+            snprintf(mx.said, sizeof mx.said, "%s",
+                     !lib.n ? "No Library yet: run Update Library"
+                     : !s   ? "That song isn't in the Library now"
+                            : "That artist isn't in the Library now");
+            return mix_json(), 0;
+        }
+        if (kind[0] == 's')
+            snprintf(key, sizeof key, "song %u", s->id);
+        else
+            snprintf(key, sizeof key, "%s %08x", kind, kind[1] == 'l' ? s->album : artist);
+    } else
+        snprintf(key, sizeof key, "%s %s", kind, argv[1]);
+    if (key[0] == 'r' ? key[7] < '0' || key[7] > '9' : kind_of(key, &h) < 0) return usage();
+    const char *op = i < argc ? argv[i++] : "";
+    for (char *e; i < argc && n < MX_MAX; ++i, ++n)
+        if (!(ids[n] = (unsigned)strtoul(argv[i], &e, 10)) || *e) return usage();
+    if (i < argc || (*op && ((strcmp(op, "reroll") && strcmp(op, "save")) || !n || key[0] == 'r')))
+        return usage();
+    if (!*op) {
+        if (key[0] == 'r')
+            recall(atoi(key + 7));
+        else if (craft(key, 0), mx.pending) { /* Last.fm's or ListenBrainz's answer, then the mix */
+            pthread_join(nw.t, 0), nw.running = 0;
+            craft(key, 0);
+        }
+        return mix_json(), 0;
+    }
+    int k = kind_of(key, &h);
+    if (k >= MIX_LASTFM && op[0] == 'r') { /* this process has no picks to re-roll from */
+        char user[80];
+        account(k == MIX_LB, user, sizeof user);
+        if (k == MIX_LB)
+            net_listenbrainz(user, &mx.net);
+        else
+            net_lastfm(user, lastfm_key(), &mx.net);
+    }
+    snprintf(gen, sizeof gen, "%d", ++mx.gen);
+    if (!reopen(key, ids, n)) {
+        if (op[0] == 's') return printf("{\"said\":"), jstr(mx.said), printf("}\n"), 0;
+        craft(key, 1); /* a song gone: a new mix, as the page's Re-roll makes then */
+    } else if (op[0] == 's')
+        return act_save(&r, gen), printf("{\"said\":"), jstr(r.msg), printf("}\n"), 0;
+    else
+        act_reroll(&r, gen);
+    return mix_json(), 0;
 }
 
 /* ---- The socket --------------------------------------------------------------------------- */
