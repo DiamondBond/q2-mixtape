@@ -82,7 +82,7 @@ On the card, in `.mixtape/`: `profiles` (what was heard), `accounts` (your usern
 | `q2-mixtape mix` | Your mix for the day, Recent Mixes, whether a Last.fm and a ListenBrainz username are set, and how many songs are heard |
 | `q2-mixtape mix MIX` | A new mix: its key, its name, and its songs (id, path on the card, title, artist, length) or why there are none |
 | `q2-mixtape mix MIX reroll ID…` | That mix (its key and its songs' ids) re-rolled, as **Re-roll** with nothing struck |
-| `q2-mixtape mix MIX save ID…` | That mix saved as **Save as Playlist** saves it, and what the page would say |
+| `q2-mixtape mix MIX save ID…` | That mix saved as **Save as Playlist** saves it: whether it was, and what the page would say |
 | `q2-mixtape mix played` | Most Played's songs, with their plays |
 
 `MIX` is `shuffle`, `forgotten`, `never`, `deep`, `lastfm`, `listenbrainz`, `recent N` (Recent Mixes' entry, 0 the newest), a key a mix printed, or `song`, `album` or `artist` and a song's path on the card (`/mnt/mmc/…`): a mix like the song, its album or its artist, as **More Like This** makes them. A new mix goes into Recent Mixes; a re-roll does not. It may run while Mixtape's page is open: the two share only the card's files, each written whole. A wrong ask exits with 2.

@@ -627,7 +627,7 @@ static void check_net(void) {
 typedef struct {
     char key[48], said[200], name[160], recent[160];
     unsigned id[MX_MAX];
-    int n, paths, today;
+    int n, paths, today, saved;
 } verb_t;
 static void verb_field(void *ctx, int depth, char **keys, const char *v) {
     verb_t *o = ctx;
@@ -635,6 +635,7 @@ static void verb_field(void *ctx, int depth, char **keys, const char *v) {
     if (depth == 1 && !strcmp(keys[0], "key")) snprintf(o->key, sizeof o->key, "%s", v);
     if (depth == 1 && !strcmp(keys[0], "said")) snprintf(o->said, sizeof o->said, "%s", v);
     if (depth == 1 && !strcmp(keys[0], "name")) snprintf(o->name, sizeof o->name, "%s", v);
+    if (depth == 1 && !strcmp(keys[0], "saved")) o->saved = !strcmp(v, "true");
     if (depth == 2 && !strcmp(keys[0], "songs") && !strcmp(keys[1], "id") && o->n < MX_MAX)
         o->id[o->n++] = (unsigned)atoi(v);
     if (depth == 2 && !strcmp(keys[0], "songs") && !strcmp(keys[1], "path"))
@@ -679,7 +680,7 @@ static void check_verb(void) {
     free(now);
     free(recent);
     verb_ids(args, sizeof args, "deep save", &v);
-    CHECK(!verb(args, &w) && strstr(w.said, "Deep Cuts Mixtape 20") &&
+    CHECK(!verb(args, &w) && w.saved && strstr(w.said, "Deep Cuts Mixtape 20") &&
           strstr(w.said, "joins Playlists"));
     char *lib = slurp(ROOT "/tmp/q2-mixtape.library", 0);
     CHECK(lib && strchr(lib, 'p') < strchr(lib, '\n') && /* the stamp names its process */

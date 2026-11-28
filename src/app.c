@@ -845,34 +845,37 @@ static size_t carried(char *out, size_t room) {
     return n;
 }
 
-static void act_save(rep_t *r, const char *ctx) {
+/* 1 when it is saved and Q2 Pod is asked to add it (or told to the user to). */
+static int act_save(rep_t *r, const char *ctx) {
     char *t, name[100], file[200], line[8704];
-    int n = queue_text(r, ctx, &t);
+    int n = queue_text(r, ctx, &t), ok = 0;
     if (!n) {
         free(t);
-        return;
+        return 0;
     }
     playlist_name(name, sizeof name, file, sizeof file);
     mkdir(R(PLAYLISTS), 0755);
     if (!put_file(R(file), t, (size_t)n))
         snprintf(r->msg, sizeof r->msg, "Can't write to the card");
     else if (!has_cap("library"))
-        snprintf(r->msg, sizeof r->msg,
-                 "Saved: Import Playlists adds \xe2\x80\x9c%.60s\xe2\x80\x9d", name);
+        ok = snprintf(r->msg, sizeof r->msg,
+                      "Saved: Import Playlists adds \xe2\x80\x9c%.60s\xe2\x80\x9d", name);
     else {
         size_t k = (size_t)stamp(line, sizeof line);
         line[k++] = '\n';
         k += carried(line + k, sizeof line - k - sizeof file - 8);
         k += (size_t)snprintf(line + k, sizeof line - k, "add %s\n", file);
         if (put_file(R(LIBRARY), line, k))
-            snprintf(r->msg, sizeof r->msg,
-                     "\xe2\x80\x9c%.*s\xe2\x80\x9d joins Playlists once nothing plays and you've "
-                     "left the Library",
-                     cut(name, 44), name);
+            ok = snprintf(
+                r->msg, sizeof r->msg,
+                "\xe2\x80\x9c%.*s\xe2\x80\x9d joins Playlists once nothing plays and you've "
+                "left the Library",
+                cut(name, 44), name);
         else
             snprintf(r->msg, sizeof r->msg, "Can't ask Q2 Pod to add it");
     }
     free(t);
+    return ok > 0;
 }
 
 /* ---- Pages -------------------------------------------------------------------------------- */
@@ -1424,10 +1427,12 @@ int mix_main(int argc, char **argv) {
     }
     snprintf(gen, sizeof gen, "%d", ++mx.gen);
     if (!reopen(key, ids, n)) {
-        if (op[0] == 's') return printf("{\"said\":"), jstr(mx.said), printf("}\n"), 0;
+        if (op[0] == 's')
+            return printf("{\"saved\":false,\"said\":"), jstr(mx.said), printf("}\n"), 0;
         craft(key, 1); /* a song gone: a new mix, as the page's Re-roll makes then */
     } else if (op[0] == 's')
-        return act_save(&r, gen), printf("{\"said\":"), jstr(r.msg), printf("}\n"), 0;
+        return printf("{\"saved\":%s,\"said\":", act_save(&r, gen) ? "true" : "false"), jstr(r.msg),
+               printf("}\n"), 0;
     else
         act_reroll(&r, gen);
     return mix_json(), 0;
