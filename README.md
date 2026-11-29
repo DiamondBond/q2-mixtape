@@ -38,9 +38,9 @@ While a Mixtape plays, Now Playing's **⋯** has **More Like This**: a mix like 
 
 **Online** holds **Last.fm** and **ListenBrainz**. **Last.fm** looks up your top artists, then artists like them, and makes a mix of their songs on your card, the ones you've played least first. Your own top artists stay out: you know them. **ListenBrainz** asks for the recordings it recommends you and finds them on your card by title and artist. Under the mix, both list what they recommend that isn't on your card, marked **To find**. Enter your username in the **Username:** row; no password is needed. ListenBrainz makes recommendations only for accounts with enough listens, so a new account may have none yet.
 
-Last.fm also needs an API key. If this build has none, Mixtape uses the one under `[LASTFM]` `API_KEY` in your card's `.scrobble.ini` (Q2 Pod's scrobbling settings); with neither, the row says so.
+Release builds carry Q2 Pod's own Last.fm API key, so the Last.fm row needs no API key of yours. A build made without one uses the key under `[LASTFM]` `API_KEY` in your card's `.scrobble.ini` (Q2 Pod's scrobbling settings); with neither, the row says so.
 
-From 1 December 2026 Last.fm's top-artist and similar-artist lookups need Last.fm Pro on the account that owns the API key. A key whose account has Pro works as above. With any other key the Last.fm mix says **Last.fm needs Pro on the account that owns the key**, then **Last.fm says:** and its message, or its HTTP status when it sends none. ListenBrainz and the other mixes don't use Last.fm and are unchanged.
+From 1 December 2026 Last.fm serves its top-artist and similar-artist lookups only to a key whose owner's account has Last.fm Pro. Q2 Pod's key belongs to one account, so the Last.fm mix works only while that account has Pro. With a key that doesn't, the Last.fm mix says **Last.fm needs Pro on the account that owns the key**, then **Last.fm says:** and its message, or its HTTP status when it sends none. ListenBrainz and the other mixes don't use Last.fm and are unchanged.
 
 ### A mix's page
 
