@@ -321,12 +321,11 @@ void mx_counts(song_t *v, int n, int kind) {
     free(a);
 }
 
-/* The artist of a day's mix: one of the TOP_ARTISTS most played that have a song heard, the day
- * (its number) picking which. 0 with no play counted, or none of those artists heard.
- * ponytail: the ranking as it stands, so a play during the day can move the pick. */
-unsigned mx_day_artist(const song_t *v, int n, int day) {
+/* The most played artists (their songs' plays summed), the most first and the lower hash on a tie,
+ * into top: up to max of them, and their number; with heard, only those with a song heard. 0
+ * without the memory. */
+static int top_artists(const song_t *v, int n, int heard, unsigned *top, int max) {
     artist_plays *a = calloc(n + 1, sizeof *a);
-    unsigned top[TOP_ARTISTS] = { 0 };
     int na = 0, k = 0, nt = 0;
     if (!a) return 0;
     for (int i = 0; i < n; ++i)
@@ -337,20 +336,35 @@ unsigned mx_day_artist(const song_t *v, int n, int day) {
             a[k - 1].plays += a[i].plays;
         else
             a[k++] = a[i];
-    for (int i = 0; i < n; ++i) { /* which of them have a song heard */
+    for (int i = 0; heard && i < n; ++i) { /* which of them have a song heard */
         artist_plays key = { v[i].artist, 0, 0 };
         artist_plays *f = v[i].prof && k ? bsearch(&key, a, (size_t)k, sizeof *a, by_artist) : 0;
         if (f) f->heard = 1;
     }
-    for (; nt < TOP_ARTISTS; ++nt) { /* the most played first, the lower hash on a tie */
+    for (; nt < max; ++nt) {
         int best = -1;
-        for (int i = 0; i < k; ++i)
-            if (a[i].heard && (best < 0 || a[i].plays > a[best].plays)) best = i;
+        for (int i = 0; i < k; ++i) /* a picked one has no plays left */
+            if (a[i].plays && (!heard || a[i].heard) && (best < 0 || a[i].plays > a[best].plays))
+                best = i;
         if (best < 0) break;
-        top[nt] = a[best].artist, a[best].heard = 0;
+        top[nt] = a[best].artist, a[best].plays = a[best].heard = 0;
     }
     free(a);
+    return nt;
+}
+
+/* The artist of a day's mix: one of the TOP_ARTISTS most played that have a song heard, the day
+ * (its number) picking which. 0 with no play counted, or none of those artists heard.
+ * ponytail: the ranking as it stands, so a play during the day can move the pick. */
+unsigned mx_day_artist(const song_t *v, int n, int day) {
+    unsigned top[TOP_ARTISTS] = { 0 };
+    int nt = top_artists(v, n, 1, top, TOP_ARTISTS);
     return nt ? top[day % nt] : 0;
+}
+
+/* The user's most played artists into out, the most first: up to max, and their number. */
+int mx_top_artists(const song_t *v, int n, unsigned *out, int max) {
+    return top_artists(v, n, 0, out, max);
 }
 
 static int by_title(const void *a, const void *b) {
@@ -375,8 +389,8 @@ static int first(item_t *items, int ni, unsigned key, int title) {
 }
 
 /* The scores of a mix from recommendations (items, which this sorts): ListenBrainz's recordings
- * matched by title and artist, Last.fm's similar artists (not the user's own top ones) by artist,
- * the songs played least first. Each item a song matched is marked. */
+ * matched by title and artist, the similar artists (not the user's own top ones) by artist, the
+ * songs played least first. Each item a song matched is marked. */
 void mx_items(song_t *v, int n, item_t *items, int ni, int kind) {
     int lb = kind == MIX_LB;
     if (ni) /* none: a mix made again from its ids, in a process that never asked */

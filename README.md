@@ -1,6 +1,6 @@
 # Mixtape
 
-Mixes and playlists for [Q2 Pod](https://github.com/DiamondBond/q2-pod), made from the music on your card: what you play, what it sounds like, and what Last.fm and ListenBrainz recommend.
+Mixes and playlists for [Q2 Pod](https://github.com/DiamondBond/q2-pod), made from the music on your card: what you play, what it sounds like, and what ListenBrainz recommends or finds similar.
 
 A card app for the Shanling Q2. Install it from Q2 Pod's App Store, or unzip `mixtape.zip` at the card's root (it holds one folder, `.mixtape`). It then appears in **Library → Apps** (on Q2 Pod 1.8.8, in the Library above **Games**; on 1.8.7, on the Streaming page). Everything works on Q2 Pod 1.8.7 or later; on an older one, a row says what needs an update.
 
@@ -20,8 +20,8 @@ Mixtape
 ├── From an Album           Search, then every album: songs that sound like it
 ├── From an Artist          Search, then every artist: songs that sound like theirs
 ├── Recent Mixes            the last five mixes made
-├── Online                  Last.fm and ListenBrainz
-│   ├── Last.fm             Username:, then Similar Artists
+├── Online                  Similar Artists and ListenBrainz
+│   ├── Similar Artists     artists like your most played, from your plays
 │   └── ListenBrainz        Username:, then Recommendations
 └── Options
     ├── Scan Your Music     how many songs are heard; Listen Now
@@ -36,11 +36,7 @@ While a Mixtape plays, Now Playing's **⋯** has **More Like This**: a mix like 
 
 **Your mix for** the day (on the main menu, once songs have play counts and are heard) is a **From an Artist** mix of one of your seven most played artists, the day picking which, so it changes at midnight and each weekday keeps its own. **Recent Mixes** keeps the last five mixes made, newest first; **Centre** on one opens it again with the same songs. A re-roll changes the mix open, not that list.
 
-**Online** holds **Last.fm** and **ListenBrainz**. **Last.fm** looks up your top artists, then artists like them, and makes a mix of their songs on your card, the ones you've played least first. Your own top artists stay out: you know them. **ListenBrainz** asks for the recordings it recommends you and finds them on your card by title and artist. Under the mix, both list what they recommend that isn't on your card, marked **To find**. Enter your username in the **Username:** row; no password is needed. ListenBrainz makes recommendations only for accounts with enough listens, so a new account may have none yet.
-
-Release builds carry Q2 Pod's own Last.fm API key, so the Last.fm row needs no API key of yours. A build made without one uses the key under `[LASTFM]` `API_KEY` in your card's `.scrobble.ini` (Q2 Pod's scrobbling settings); with neither, the row says so.
-
-From 1 December 2026 Last.fm serves its top-artist and similar-artist lookups only to a key whose owner's account has Last.fm Pro. Q2 Pod's key belongs to one account, so the Last.fm mix works only while that account has Pro. With a key that doesn't, the Last.fm mix says **Last.fm needs Pro on the account that owns the key**, then **Last.fm says:** and its message, or its HTTP status when it sends none. ListenBrainz and the other mixes don't use Last.fm and are unchanged.
+**Online** holds **Similar Artists** and **ListenBrainz**. **Similar Artists** takes your ten most played artists (by the plays Mixtape has counted), finds the artists similar to each on ListenBrainz, names them through MusicBrainz, and makes a mix of their songs on your card, the ones you've played least first. Your own most played artists stay out: you know them. It needs no account, username or key. **ListenBrainz** asks for the recordings it recommends you and finds them on your card by title and artist. Under the mix, both list what they recommend that isn't on your card, marked **To find**. Enter your username in the **Username:** row; no password is needed. ListenBrainz makes recommendations only for accounts with enough listens, so a new account may have none yet.
 
 ### A mix's page
 
@@ -81,17 +77,17 @@ On the card, in `.mixtape/`: `profiles` (what was heard), `accounts` (your usern
 
 | Run | Prints |
 | --- | --- |
-| `q2-mixtape mix` | Your mix for the day, Recent Mixes, whether a Last.fm and a ListenBrainz username are set, and how many songs are heard |
+| `q2-mixtape mix` | Your mix for the day, Recent Mixes, whether a ListenBrainz username is set (`lastfm` is always true: Similar Artists needs none), and how many songs are heard |
 | `q2-mixtape mix MIX` | A new mix: its key, its name, and its songs (id, path on the card, title, artist, length) or why there are none |
 | `q2-mixtape mix MIX reroll ID…` | That mix (its key and its songs' ids) re-rolled, as **Re-roll** with nothing struck |
 | `q2-mixtape mix MIX save ID…` | That mix saved as **Save as Playlist** saves it: whether it was, and what the page would say |
 | `q2-mixtape mix played` | Most Played's songs, with their plays |
 
-`MIX` is `shuffle`, `forgotten`, `never`, `deep`, `lastfm`, `listenbrainz`, `recent N` (Recent Mixes' entry, 0 the newest), a key a mix printed, or `song`, `album` or `artist` and a song's path on the card (`/mnt/mmc/…`): a mix like the song, its album or its artist, as **More Like This** makes them. A new mix goes into Recent Mixes; a re-roll does not. It may run while Mixtape's page is open: the two share only the card's files, each written whole. A wrong ask exits with 2.
+`MIX` is `shuffle`, `forgotten`, `never`, `deep`, `lastfm` (Similar Artists, under the id Deck and Recent Mixes have), `listenbrainz`, `recent N` (Recent Mixes' entry, 0 the newest), a key a mix printed, or `song`, `album` or `artist` and a song's path on the card (`/mnt/mmc/…`): a mix like the song, its album or its artist, as **More Like This** makes them. A new mix goes into Recent Mixes; a re-roll does not. It may run while Mixtape's page is open: the two share only the card's files, each written whole. A wrong ask exits with 2.
 
 ## Building
 
-`make` builds `dist/mixtape.zip` with clang and ld.lld for the Q2 (mipsel, glibc 2.28), from the Q2 sysroot in `~/.cache/q2/sysroot` and the Q2's own libcurl and libsqlite3, which it takes from a Q2 Pod build's `rootfs.squashfs` (`make ROOTFS=…`; needs unsquashfs). `make LASTFM_API_KEY=…` builds a Last.fm key in; never commit one. `python3 tools/icons.py` draws the icons (`icon.png`, `icon-40.png` and Home's `pane.png`; needs Pillow). `make check` runs the checks on the host under ASan and UBSan (needs the sqlite3 and libcurl headers, ffmpeg, Python 3 and numpy): a synthetic 50,000-song library through every mix, the app over its socket and its mix verb beside it, real listening through ffmpeg, Last.fm and ListenBrainz against a local server, and the desktop indexer against the C.
+`make` builds `dist/mixtape.zip` with clang and ld.lld for the Q2 (mipsel, glibc 2.28), from the Q2 sysroot in `~/.cache/q2/sysroot` and the Q2's own libcurl and libsqlite3, which it takes from a Q2 Pod build's `rootfs.squashfs` (`make ROOTFS=…`; needs unsquashfs). `python3 tools/icons.py` draws the icons (`icon.png`, `icon-40.png` and Home's `pane.png`; needs Pillow). `make check` runs the checks on the host under ASan and UBSan (needs the sqlite3 and libcurl headers, ffmpeg, Python 3 and numpy): a synthetic 50,000-song library through every mix, the app over its socket and its mix verb beside it, real listening through ffmpeg, MusicBrainz and ListenBrainz against a local server, and the desktop indexer against the C.
 
 ## Licence
 

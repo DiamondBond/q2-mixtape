@@ -497,14 +497,14 @@ static void check_library(void) {
     int matched = 0;
     for (int i = 0; i < 3; ++i) matched += it[i].matched;
     CHECK(matched == 2);
-    /* Last.fm: three similar artists, one of them a top artist of the user's own */
+    /* Similar Artists: three similar artists, one of them a top artist of the user's own */
     item_t fm[3] = { { 0 } };
     for (int i = 0; i < 3; ++i) {
         char name[32];
         snprintf(name, sizeof name, "The Artist %d", 200 + i);
         fm[i].artist[0] = norm_hash(name, 0), fm[i].score = 1, fm[i].top = i == 2;
     }
-    mx_items(lib.v, n, fm, 3, MIX_LASTFM);
+    mx_items(lib.v, n, fm, 3, MIX_SIMILAR);
     len = mx_craft(lib.v, n, list, 0, 2700);
     CHECK(len >= 4 && len <= 4 * 2);
     for (int i = 0; i < len; ++i)
@@ -517,28 +517,10 @@ static void check_library(void) {
     lib_free();
 }
 
-/* ---- Last.fm and ListenBrainz, from a server of the checks' own -------------------------- */
+/* ---- MusicBrainz, ListenBrainz and its labs, from a server of the checks' own ---------------- */
 
 static const char *const ANSWERS[][3] = {
     /* what the request has, the status, the body */
-    { "user.gettopartists&limit=20&user=rj", "200",
-      "{\"topartists\":{\"artist\":[{\"name\":\"Artist "
-      "300\",\"playcount\":\"50\"},{\"name\":\"Artist 301\"}],"
-      "\"@attr\":{\"user\":\"rj\"}}}" },
-    { "user=free", "403", "{\"error\":26,\"message\":\"Pro only\"}" },
-    { "user=plain", "403", "<html>Forbidden</html>" },
-    { "user=down", "503", "" },
-    { "user.gettopartists&limit=20&user=half", "200",
-      "{\"topartists\":{\"artist\":[{\"name\":\"Artist 500\"}]}}" },
-    { "artist=Artist%20500", "403", "{\"error\":26,\"message\":\"Pro only\"}" },
-    { "user.gettopartists", "404", "{\"error\":6,\"message\":\"User not found\",\"links\":[]}" },
-    { "artist=Artist%20300", "200",
-      "{\"similarartists\":{\"artist\":[{\"name\":\"Artist "
-      "302\",\"match\":\"0.9\"},{\"match\":\"0.5\",\"name\":"
-      "\"The Artist 303\"},{\"name\":\"Nobody "
-      "Here\",\"match\":\"0.8\",\"image\":[{\"#text\":\"\"}]}]}}" },
-    { "artist=Artist%20301", "200",
-      "{\"similarartists\":{\"artist\":[{\"name\":\"Artist 300\",\"match\":\"1\"}]}}" },
     { "/user/someone/", "200",
       "{\"payload\":{\"mbids\":[{\"recording_mbid\":\"m1\",\"score\":1},{\"recording_mbid\":\"m2\"}"
       ","
@@ -553,6 +535,24 @@ static const char *const ANSWERS[][3] = {
       "{\"name\":\"Artist 77\"}]},\"recording\":{\"name\":\"Song 778 (Live)\",\"length\":200000}},"
       "\"m3\":{\"recording\":{\"name\":\"Nobody's\"}}}" },
 };
+static const char SIMILAR[] = "[{\"name\":\"Artist 302\",\"score\":900},"
+                              "{\"name\":\"The Artist 303\",\"score\":500},"
+                              "{\"name\":\"Nobody Here\",\"score\":300}]";
+/* The name a MusicBrainz search asks for, its %-escapes decoded, into out. */
+static void asked_name(const char *req, char *out, size_t n) {
+    const char *s = strstr(req, "%3A%22"), *e = s ? strstr(s + 6, "%22") : 0;
+    size_t k = 0;
+    out[0] = 0;
+    if (!e) return;
+    for (s += 6; s < e && k + 1 < n; ++s) {
+        unsigned v;
+        if (*s == '%' && s + 2 < e && sscanf(s + 1, "%2x", &v) == 1)
+            out[k++] = (char)v, s += 2;
+        else
+            out[k++] = *s;
+    }
+    out[k] = 0;
+}
 static pid_t web;
 static void web_start(void) {
     struct sockaddr_in a = { AF_INET, 0, { htonl(INADDR_LOOPBACK) }, { 0 } };
@@ -575,10 +575,30 @@ static void web_start(void) {
                       (got = (int)read(fd, req + k, 8191 - (size_t)k)) > 0;)
             k += got, req[k] = 0;
         *strchr(req, '\n') = 0; /* the request line */
+        char name[96] = "", id[40] = "", mbjson[256] = "";
         const char *const *at = 0;
-        for (unsigned i = 0; !at && i < sizeof ANSWERS / sizeof *ANSWERS; ++i)
-            if (strstr(req, ANSWERS[i][0])) at = ANSWERS[i];
-        const char *code = at ? at[1] : "404", *body = at ? at[2] : "{}";
+        const char *code = "404", *body = "{}";
+        if (strstr(req,
+                   "/ws/2/artist/")) { /* MusicBrainz names the artist asked for, by its kind */
+            asked_name(req, name, sizeof name);
+            snprintf(id, sizeof id, "%c0000000-0000-0000-0000-000000000001",
+                     strstr(name, "Quiet")     ? 'e'
+                     : strstr(name, "Refused") ? 'f'
+                                               : 'a');
+            snprintf(mbjson, sizeof mbjson,
+                     "{\"count\":1,\"artists\":[{\"id\":\"%s\",\"score\":100,\"name\":\"%s\"}]}",
+                     id, name);
+            code = "200";
+            body = strstr(name, "Unknown") ? "{\"count\":0,\"artists\":[]}" : mbjson;
+        } else if (strstr(req, "/similar-artists/json")) { /* ListenBrainz's labs, by the kind */
+            char kind = strstr(req, "artist_mbids=")[13];
+            code = kind == 'f' ? "400" : "200";
+            body = kind == 'e' ? "[]" : kind == 'f' ? "<html>Bad Request</html>" : SIMILAR;
+        } else {
+            for (unsigned i = 0; !at && i < sizeof ANSWERS / sizeof *ANSWERS; ++i)
+                if (strstr(req, ANSWERS[i][0])) at = ANSWERS[i];
+            if (at) code = at[1], body = at[2];
+        }
         int h = snprintf(head, sizeof head,
                          "HTTP/1.1 %s X\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", code,
                          strlen(body));
@@ -589,38 +609,37 @@ static void web_start(void) {
 
 static void check_net(void) {
     net_t o;
-    net_lastfm("rj", "k", &o);
+    char names[SIM_TOP][96], url[64];
+    snprintf(names[0], 96, "Artist 300");
+    snprintf(names[1], 96, "Artist 301");
+    net_similar(names, 2, &o); /* the top artists, and what is similar to them, scored */
     CHECK(!o.said[0] && o.n == 5);
     const item_t *first = 0;
-    for (int i = 0; i < o.n; ++i)
+    for (int i = 0; i < o.n; ++i) {
         if (!first || o.v[i].score > first->score) first = &o.v[i];
-    CHECK(!strcmp(first->name, "Artist 302") && first->score > 0.89f && !first->top);
-    for (int i = 0; i < o.n; ++i) /* the user's own two, marked */
         CHECK(o.v[i].top == (o.v[i].artist[0] == norm_hash("Artist 300", 0) ||
                              o.v[i].artist[0] == norm_hash("Artist 301", 0)));
+    }
+    CHECK(!strcmp(first->name, "Artist 302") && first->score > 1.7f && !first->top);
     free(o.v);
-    net_lastfm("ghost", "k", &o);
-    CHECK(!strcmp(o.said, "Last.fm: User not found"));
+    snprintf(names[0], 96, "Unknown \"Band\""); /* MusicBrainz names no artist: said */
+    net_similar(names, 1, &o);
+    CHECK(!strcmp(o.said, "MusicBrainz doesn't know your artists") && o.n == 1 && o.v[0].top);
     free(o.v);
-    net_lastfm("free", "k", &o); /* a refusal, with Last.fm's words */
-    CHECK(!strcmp(o.said,
-                  "Last.fm needs Pro on the account that owns the key. Last.fm says: Pro only") &&
-          !o.n);
+    snprintf(names[0], 96, "Quiet Band"); /* ListenBrainz has no similar artists for it */
+    net_similar(names, 1, &o);
+    CHECK(!strcmp(o.said, "ListenBrainz has no similar artists for them yet") && o.n == 1);
     free(o.v);
-    net_lastfm("plain", "k", &o); /* a refusal with none, by its status */
-    CHECK(!strcmp(o.said, "Last.fm needs Pro on the account that owns the key (HTTP 403)"));
+    snprintf(names[0], 96, "Refused Band"); /* a refusal, with its status */
+    net_similar(names, 1, &o);
+    CHECK(!strcmp(o.said, "ListenBrainz didn't answer (400)") && o.n == 1);
     free(o.v);
-    net_lastfm("down", "k", &o);
-    CHECK(!strcmp(o.said, "Last.fm didn't answer (HTTP 503)"));
+    snprintf(url, sizeof url, "%s", getenv("MIXTAPE_NET"));
+    setenv("MIXTAPE_NET", "http://127.0.0.1:1", 1);
+    net_similar(names, 1, &o); /* nothing answers */
+    CHECK(!strcmp(o.said, "Can't reach MusicBrainz") && o.n == 1);
     free(o.v);
-    net_lastfm("half", "k", &o); /* its top artist named, its similar ones refused */
-    CHECK(!strcmp(o.said,
-                  "Last.fm needs Pro on the account that owns the key. Last.fm says: Pro only") &&
-          o.n == 1);
-    free(o.v);
-    net_lastfm("rj", "", &o);
-    CHECK(!strcmp(o.said, "This Mixtape has no Last.fm API key"));
-    free(o.v);
+    setenv("MIXTAPE_NET", url, 1);
 
     net_listenbrainz("someone", &o);
     CHECK(!o.said[0] && o.n == 2 && !strcmp(o.v[0].name, "Song 778 (Live)") &&
@@ -635,7 +654,6 @@ static void check_net(void) {
     net_listenbrainz("new", &o);
     CHECK(!strcmp(o.said, "ListenBrainz has no recommendations for you yet"));
     free(o.v);
-    char url[64];
     snprintf(url, sizeof url, "%s", getenv("MIXTAPE_NET"));
     setenv("MIXTAPE_NET", "http://127.0.0.1:1", 1);
     net_listenbrainz("someone", &o);
@@ -715,11 +733,11 @@ static void check_verb(void) {
           !strcmp(w.name, "Artist 5 and friends") && w.n);
     CHECK(!verb("song /mnt/mmc/nowhere.flac", &w) && !w.n &&
           !strcmp(w.said, "That song isn't in the Library now"));
-    CHECK(!verb("lastfm", &w) && !strcmp(w.name, "Last.fm Similar Artists") && w.n);
+    CHECK(!verb("lastfm", &w) && !strcmp(w.name, "Similar Artists") && w.n);
     verb_ids(args, sizeof args, "lastfm reroll", &w); /* asked again: this process has no picks */
     CHECK(!verb(args, &w) && w.n);
     verb_ids(args, sizeof args, "lastfm save", &w); /* saved with none */
-    CHECK(!verb(args, &w) && w.saved && strstr(w.said, "Last.fm Similar Artists Mixtape 20"));
+    CHECK(!verb(args, &w) && w.saved && strstr(w.said, "Similar Artists Mixtape 20"));
     CHECK(!verb("listenbrainz", &w) && w.n);
     verb_ids(args, sizeof args, "listenbrainz save", &w);
     CHECK(!verb(args, &w) && w.saved && strstr(w.said, "ListenBrainz Picks Mixtape 20"));
@@ -840,7 +858,8 @@ static void check_app(void) {
           !strcmp(r.f[8][3], "Their sound, and those near it"));
     CHECK(!strcmp(r.f[9][1], "recent") && !strcmp(r.f[9][2], "Recent Mixes") &&
           !strcmp(r.f[9][3], "Your last five mixes") && !strcmp(r.f[10][1], "online") &&
-          !strcmp(r.f[10][2], "Online") && !strcmp(r.f[10][3], "Last.fm and ListenBrainz") &&
+          !strcmp(r.f[10][2], "Online") &&
+          !strcmp(r.f[10][3], "Similar Artists and ListenBrainz") &&
           !strcmp(r.f[11][1], "options") && !strcmp(r.f[11][2], "Options"));
     /* Today's Mix is a mix like any other: its page named for the artist */
     char want[64];
@@ -853,9 +872,10 @@ static void check_app(void) {
     CHECK(r.rows == 2 && !strcmp(r.f[0][1], "scan") && !strcmp(r.f[0][2], "Scan Your Music") &&
           !strcmp(r.f[1][1], "lengths") && !strcmp(r.f[1][3], "45 minutes"));
     ask(ROOT, &r, "online");
-    CHECK(r.rows == 2 && !strcmp(r.f[0][1], "lastfm") && !strcmp(r.f[0][2], "Last.fm") &&
-          !strcmp(r.f[0][3], "Its similar artists, from your card") &&
-          !strcmp(r.f[1][1], "listenbrainz") && !strcmp(r.f[1][2], "ListenBrainz") &&
+    CHECK(r.rows == 2 && !strcmp(r.f[0][1], "mix") && !strcmp(r.f[0][2], "Similar Artists") &&
+          !strcmp(r.f[0][3], "Artists like your most played, from your plays") &&
+          !strcmp(r.f[0][4], "lastfm") && !strcmp(r.f[1][1], "listenbrainz") &&
+          !strcmp(r.f[1][2], "ListenBrainz") &&
           !strcmp(r.f[1][3], "Its picks for you, from your card"));
     ask(ROOT, &r, "nothing");
     CHECK(!strcmp(r.head[1], "unsupported"));
@@ -1034,6 +1054,9 @@ static void check_app(void) {
     CHECK(r.rows == 1 && !strcmp(r.f[0][2], "Play some music first") && !r.head[3][0]);
     ask(ROOT, &r, "menu"); /* and no Today's Mix */
     CHECK(r.rows == 11 && !strcmp(r.f[0][2], "Shuffle"));
+    ask(ROOT, &r, "mix\tlastfm"); /* Similar Artists is made from plays: none, so none asked */
+    CHECK(r.rows == 1 &&
+          !strcmp(r.f[0][2], "Play some music first: this mix is made from your plays"));
     CHECK(!rename(ROOT "/mnt/data/away-plays", ROOT "/mnt/data/ringnav-plays"));
     ask(ROOT, &r, "played");
     /* nothing heard (the profiles away): no Today's Mix either */
@@ -1081,18 +1104,13 @@ static void check_app(void) {
     CHECK(nb == nd && strstr(r.f[0][3], "Side A \xc2\xb7 Deep Cuts \xc2\xb7 "));
     for (int i = 0; i < nb; ++i) CHECK(!strcmp(bk[i], dp[i]));
 
-    ask(ROOT, &r, "lastfm");
-    CHECK(!strcmp(r.f[0][0], "field") && !strcmp(r.f[0][3], "Not set") &&
-          !strcmp(r.f[1][2], "This Mixtape has no Last.fm API key"));
-    put(ROOT "/mnt/mmc/.scrobble.ini",
-        "[LISTENBRAINZ]\nTOKEN=x\n[LASTFM]\n API_KEY = 0123abcd \nUSER=x\n", 60);
-    ask(ROOT, &r, "fmuser\t  rj ");
-    CHECK(!strcmp(r.f[0][3], "rj") && !strcmp(r.f[1][2], "Similar Artists") &&
-          !strcmp(r.f[1][4], "lastfm"));
+    ask(ROOT, &r, "listenbrainz");
+    CHECK(r.rows == 1 && !strcmp(r.f[0][0], "field") && !strcmp(r.f[0][3], "Not set"));
     ask(ROOT, &r, "lbuser\tsomeone");
-    CHECK(!strcmp(r.f[0][3], "someone") && !strcmp(r.f[1][4], "listenbrainz"));
+    CHECK(!strcmp(r.f[0][3], "someone") && !strcmp(r.f[1][2], "Recommendations") &&
+          !strcmp(r.f[1][4], "listenbrainz"));
     char *acc = slurp(ROOT "/mnt/mmc/.mixtape/accounts", 0);
-    CHECK(acc && !strcmp(acc, "lastfm=rj\nlistenbrainz=someone\n"));
+    CHECK(acc && !strcmp(acc, "listenbrainz=someone\n"));
     free(acc);
     ask(ROOT, &r, "mix\tlistenbrainz");
     CHECK(r.rows == 1 && !strcmp(r.f[0][2], "Asking ListenBrainz\xe2\x80\xa6") &&
@@ -1159,8 +1177,6 @@ static void check_app(void) {
     snprintf(c, sizeof c, "save\t%s", r.f[0][4]);
     ask(ROOT, &r, c);
     CHECK(strstr(r.head[2], "Saved: Import Playlists adds"));
-    ask(ROOT, &r, "lastfm");
-    CHECK(!strcmp(r.f[0][0], "info"));
     CHECK(access(ROOT ART_DIR, 0) && access(ROOT COVERS_FILE, 0)); /* no "art": no covers */
     app_end(pid);
     CHECK(access(ROOT "/tmp/q2-mixtape.play", 0)); /* stopped: never played again as new */

@@ -1,6 +1,6 @@
 /* Mixtape, a Q2 Pod card app (README.md): mixes of the music on the card, made from what the user
  * plays and hearts, from how each song sounds (its MFCCs, heard by the scan or the desktop
- * indexer) and from Last.fm's and ListenBrainz's recommendations. */
+ * indexer) and from ListenBrainz's recommendations and similar artists. */
 #ifndef MIXTAPE_H
 #define MIXTAPE_H
 #include <stddef.h>
@@ -15,7 +15,7 @@
 #define MX_DIMS (2 * MX_CEPS)
 
 /* A mix: at most MX_MAX songs; fewer than MX_MIN, and under half the length asked for, is no mix
- * (Last.fm's and ListenBrainz's take any). */
+ * (the recommendation mixes take any). */
 #define MX_MAX 30 /* an hour of two-minute songs */
 #define MX_MIN 6
 #define MX_GUESS_S 240 /* a song of unknown length */
@@ -81,7 +81,7 @@ typedef struct {
 } lib_t;
 extern lib_t lib;
 
-/* A recommendation from Last.fm (an artist) or ListenBrainz (a recording). */
+/* A recommendation from ListenBrainz: a similar artist, or a recording. */
 typedef struct {
     unsigned title, artist[4]; /* norm_hash: 0 none */
     float score;
@@ -94,7 +94,7 @@ typedef struct {
     char said[120]; /* why there are none, or "" */
 } net_t;
 
-enum { MIX_FORGOTTEN, MIX_NEVER, MIX_DEEP, MIX_SHUFFLE, MIX_SOUND, MIX_LASTFM, MIX_LB };
+enum { MIX_FORGOTTEN, MIX_NEVER, MIX_DEEP, MIX_SHUFFLE, MIX_SOUND, MIX_SIMILAR, MIX_LB };
 
 /* Paths: under MIXTAPE_ROOT on a computer (the checks), as they are on the Q2 otherwise. */
 const char *R(const char *path);
@@ -149,6 +149,7 @@ void mx_rank(song_t *v, int n);
 void mx_counts(song_t *v, int n, int kind);
 unsigned mx_day_artist(const song_t *v, int n, int day);
 void mx_items(song_t *v, int n, item_t *items, int ni, int kind);
+int mx_top_artists(const song_t *v, int n, unsigned *out, int max);
 int mx_craft(song_t *v, int n, int *list, int seeded, int target);
 void mx_flow(const song_t *v, int n, int *list, int len);
 int mx_reroll(song_t *v, int n, int *list, int len, unsigned char *struck, int target);
@@ -161,8 +162,8 @@ int analyse(const char *path, int len, prof_t *p, short *pcm);
 /* net.c */
 typedef void (*json_cb)(void *ctx, int depth, char **keys, const char *value);
 int json_walk(char *js, json_cb cb, void *ctx);
-const char *lastfm_key(void);
-void net_lastfm(const char *user, const char *key, net_t *out);
+#define SIM_TOP 10 /* the user's most played artists, whose similar artists are asked for */
+void net_similar(char (*names)[96], int n, net_t *out);
 void net_listenbrainz(const char *user, net_t *out);
 
 /* app.c */

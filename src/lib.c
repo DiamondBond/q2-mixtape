@@ -123,7 +123,7 @@ unsigned album_ident(const char *x, const char *y, const char *p) {
 }
 
 /* s lowercased (ASCII) with only its letters, digits and other scripts' bytes, FNV-hashed, so
- * "The Beatles" and "Beatles", "AC/DC" and "ACDC" agree, as Last.fm's and ListenBrainz's names
+ * "The Beatles" and "Beatles", "AC/DC" and "ACDC" agree, as ListenBrainz's and MusicBrainz's names
  * meet the tags. A title stops at "(", "[" or " - " (a version: "Song (Live)", "Song - 2011
  * Remaster"), an artist at " feat" or " ft.". 0 for none. */
 unsigned norm_hash(const char *s, int title) {

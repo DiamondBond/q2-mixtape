@@ -1,10 +1,12 @@
-/* Last.fm and ListenBrainz, over the Q2's libcurl and Q2 Pod's CA bundle (as its scrobble
- * upload, patch/scrobble.c): what they recommend, as items for mix.c to find on the card. The
- * fetches run on the app's worker thread, so they touch no R() and no library. */
+/* MusicBrainz, ListenBrainz and ListenBrainz's labs, over the Q2's libcurl and Q2 Pod's CA bundle
+ * (as its scrobble upload, patch/scrobble.c): what they find similar or recommend, as items for
+ * mix.c to find on the card. The fetches run on the app's worker thread, so they touch no R() and
+ * no library. */
 #include "mixtape.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /* The device's libcurl (7.6x), linked as the Q2 has it: only what is used. */
 void *curl_easy_init(void);
@@ -17,8 +19,11 @@ void curl_free(void *);
 
 #define NET_MAX (2 << 20) /* a reply read this far: ListenBrainz's metadata of 100 is ~200 KB */
 #define LB_COUNT 100      /* recommendations asked for */
-#define FM_TOP 10         /* the user's top artists whose similar artists are asked for */
-#define FM_ITEMS 400      /* similar artists kept */
+#define SIM_EACH 30       /* similar artists kept from each of the top artists' */
+#define SIM_ITEMS (SIM_TOP * (SIM_EACH + 1)) /* those, and the top artists themselves */
+#define SIM_ALG "session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30"
+/* MusicBrainz asks for a contact in it */
+#define MIXTAPE_USER_AGENT "Mixtape (https://github.com/DiamondBond/q2-mixtape)"
 #define CA_FILE "/etc/scrobble-ca.pem" /* Q2 Pod's bundle, for roots the stock image lacks */
 
 /* ---- JSON --------------------------------------------------------------------------------- */
@@ -174,12 +179,16 @@ static size_t got(char *d, size_t size, size_t n, void *ctx) {
     return k;
 }
 
-#ifdef HOST /* the checks' own server, over plain HTTP */
+#ifdef HOST /* the checks' own server, over plain HTTP, and no waiting between calls */
 #define tls(c)
-#define FM_SITE (getenv("MIXTAPE_NET") ? getenv("MIXTAPE_NET") : "https://ws.audioscrobbler.com")
+#define pace()
+#define MB_SITE (getenv("MIXTAPE_NET") ? getenv("MIXTAPE_NET") : "https://musicbrainz.org")
+#define LABS_SITE                                                                                  \
+    (getenv("MIXTAPE_NET") ? getenv("MIXTAPE_NET") : "https://labs.api.listenbrainz.org")
 #define LB_SITE (getenv("MIXTAPE_NET") ? getenv("MIXTAPE_NET") : "https://api.listenbrainz.org")
 #else
-#define FM_SITE "https://ws.audioscrobbler.com"
+#define MB_SITE "https://musicbrainz.org"
+#define LABS_SITE "https://labs.api.listenbrainz.org"
 #define LB_SITE "https://api.listenbrainz.org"
 /* Q2 Pod's tls_untimed (patch/peq.h): no date checks, so the pinned roots still verify on a clock
  * Wi-Fi hasn't set yet, writing the stock OpenSSL 1.1.1f's SSL_CTX->param->flags as it does. */
@@ -191,6 +200,13 @@ static int untimed(void *curl, void *ctx, void *unused) {
 #define tls(c)                                                                                     \
     (curl_easy_setopt(c, 10065, CA_FILE), curl_easy_setopt(c, 64, 1L),                             \
      curl_easy_setopt(c, 81, 2L), curl_easy_setopt(c, 20108, untimed))
+/* MusicBrainz and ListenBrainz ask for one call a second at most: a call waits out the last
+ * one's second (the first of a process doesn't). */
+static void pace(void) {
+    static int sent;
+    if (sent) usleep(1000000);
+    sent = 1;
+}
 #endif
 
 /* One handle for a job's requests, so they share a connection: TLS on the Q2 is slow to start. */
@@ -200,7 +216,7 @@ static void *handle(body_t *b) {
     curl_easy_setopt(c, 99, 1L);                    /* NOSIGNAL: off the main thread */
     curl_easy_setopt(c, 78, 15L);                   /* CONNECTTIMEOUT */
     curl_easy_setopt(c, 13, 30L);                   /* TIMEOUT */
-    curl_easy_setopt(c, 10018, "Mixtape (Q2 Pod)"); /* USERAGENT */
+    curl_easy_setopt(c, 10018, MIXTAPE_USER_AGENT); /* USERAGENT */
     curl_easy_setopt(c, 10102, "");                 /* ACCEPT_ENCODING: what curl has */
     curl_easy_setopt(c, 20011, got);                /* WRITEFUNCTION */
     curl_easy_setopt(c, 10001, b);                  /* WRITEDATA */
@@ -212,144 +228,149 @@ static long get(void *c, const char *url, body_t *b) {
     long code = 0;
     b->n = 0;
     if (b->p) b->p[0] = 0;
+    pace();
     curl_easy_setopt(c, 10002, url);                                  /* URL */
     if (!curl_easy_perform(c)) curl_easy_getinfo(c, 0x200002, &code); /* RESPONSE_CODE */
     return code;
 }
 
-/* ---- Last.fm ------------------------------------------------------------------------------ */
+/* ---- Similar artists: MusicBrainz names them, ListenBrainz's labs finds them ----------------- */
 
-#define FM_URL "%s/2.0/?format=json&api_key="
-
-/* The Last.fm API key: built in (make LASTFM_API_KEY=…), else the card's .scrobble.ini [LASTFM]
- * API_KEY, which Q2 Pod's scrobbling already asks the user for. "" for none. */
-const char *lastfm_key(void) {
-    static char key[64];
-#ifdef LASTFM_API_KEY
-    if (LASTFM_API_KEY[0]) return LASTFM_API_KEY;
-#endif
-    char line[256], sec[16];
-    int in = 0;
-    FILE *f = fopen(R(CARD "/.scrobble.ini"), "rb");
-    key[0] = 0;
-    while (f && fgets(line, sizeof line, f))
-        if (sscanf(line, " [%15[^]]", sec) == 1)
-            in = !strcmp(sec, "LASTFM");
-        else if (in)
-            sscanf(line, " API_KEY = %63s", key);
-    if (f) fclose(f);
-    if (key[strspn(key, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-")])
-        key[0] = 0;
-    return key; /* only what a URL carries as it is, as Q2 Pod's tools/lastfm_key.py keeps */
+/* What MusicBrainz's artist search names for the name asked for (want, its norm_hash): the MBID of
+ * the first artist of that name, into mbid; "" for none. */
+typedef struct {
+    unsigned want;
+    char id[40], name[96], mbid[40];
+} mb_t;
+/* An MBID as a URL takes it: 36 hex digits and dashes. */
+static int mbid_ok(const char *s) {
+    return strlen(s) == 36 && strspn(s, "0123456789abcdef-") == 36;
+}
+static void mb_artist(void *ctx, int depth, char **keys, const char *v) {
+    mb_t *m = ctx;
+    if (!v && depth == 1) { /* an artist's object ends */
+        if (!m->mbid[0] && mbid_ok(m->id) && m->name[0] && norm_hash(m->name, 0) == m->want)
+            snprintf(m->mbid, sizeof m->mbid, "%s", m->id);
+        m->id[0] = m->name[0] = 0;
+    }
+    if (v && is(keys, depth, 2, "artists", "id", 0)) snprintf(m->id, sizeof m->id, "%s", v);
+    if (v && is(keys, depth, 2, "artists", "name", 0)) snprintf(m->name, sizeof m->name, "%s", v);
 }
 
+/* name as the words of a Lucene phrase: its quotes and backslashes escaped, into o. */
+static void phrase(char *o, size_t size, const char *name) {
+    size_t k = 0;
+    for (const char *s = name; *s && k + 2 < size; ++s) {
+        if (*s == '"' || *s == '\\') o[k++] = '\\';
+        o[k++] = *s;
+    }
+    o[k] = 0;
+}
+
+/* ListenBrainz's similar artists of one artist: their names and scores, in its order, SIM_EACH at
+ * most. */
 typedef struct {
-    net_t *out;
-    char names[FM_TOP * 2][96], error[120], name[96];
-    int ntop, code; /* code: Last.fm's error number, 0 for none */
-    float rank_weight, match;
-} fm_t;
+    char names[SIM_EACH][96], name[96];
+    float scores[SIM_EACH], score;
+    int n;
+} sim_t;
+static void sim_cb(void *ctx, int depth, char **keys, const char *v) {
+    sim_t *s = ctx;
+    if (!v && depth == 0) { /* an artist's object ends */
+        if (s->name[0] && s->n < SIM_EACH) {
+            snprintf(s->names[s->n], sizeof s->names[0], "%s", s->name);
+            s->scores[s->n++] = s->score;
+        }
+        s->name[0] = 0, s->score = 0;
+    } else if (v && is(keys, depth, 1, "name", 0, 0))
+        snprintf(s->name, sizeof s->name, "%s", v);
+    else if (v && is(keys, depth, 1, "score", 0, 0))
+        s->score = (float)atof(v);
+}
+
 static item_t *item_at(net_t *o, unsigned h, const char *name) {
     for (int i = 0; i < o->n; ++i)
         if (o->v[i].artist[0] == h) return &o->v[i];
-    if (o->n == FM_ITEMS || !h) return 0;
+    if (o->n == SIM_ITEMS || !h) return 0;
     item_t *it = &o->v[o->n++];
     memset(it, 0, sizeof *it);
     it->artist[0] = h;
     snprintf(it->name, sizeof it->name, "%s", name);
     return it;
 }
-static void fm_top(void *ctx, int depth, char **keys, const char *v) {
-    fm_t *f = ctx;
-    if (v && is(keys, depth, 3, "topartists", "artist", "name") && f->ntop < FM_TOP * 2)
-        snprintf(f->names[f->ntop++], sizeof *f->names, "%s", v);
-    if (v && is(keys, depth, 1, "message", 0, 0)) snprintf(f->error, sizeof f->error, "%s", v);
-    if (v && is(keys, depth, 1, "error", 0, 0)) f->code = atoi(v);
-}
-static void fm_similar(void *ctx, int depth, char **keys, const char *v) {
-    fm_t *f = ctx;
-    if (v && is(keys, depth, 3, "similarartists", "artist", "name"))
-        snprintf(f->name, sizeof f->name, "%s", v);
-    if (v && is(keys, depth, 3, "similarartists", "artist", "match")) f->match = (float)atof(v);
-    if (!v && is(keys, depth, 2, "similarartists", "artist", 0)) { /* an artist's object ends */
-        item_t *it = f->name[0] ? item_at(f->out, norm_hash(f->name, 0), f->name) : 0;
-        if (it) it->score += f->match * f->rank_weight;
-        f->name[0] = 0, f->match = 0;
-    }
-}
-
-/* Whether Last.fm refused a call, not the user or the moment: an error other than its user not
- * found (6) and the ones it says to try again (8, 11, 16, 29), or no error and a status that is
- * neither 2xx nor 5xx. From 1 December 2026 the methods that need Pro are refused with a code and
- * words not known beforehand, so any other error counts. */
-static int fm_refused(const fm_t *f, long http) {
-    if (f->code)
-        return f->code != 6 && f->code != 8 && f->code != 11 && f->code != 16 && f->code != 29;
-    return http && http != 200 && http < 500;
-}
-/* What Last.fm's reply says when it gives no artists: a refusal's rule, with its own words or its
- * status; else its own words, a 5xx, or none. */
-static void fm_said(char *said, size_t n, const fm_t *f, long http) {
-    if (fm_refused(f, http) && f->error[0])
-        snprintf(said, n, "Last.fm needs Pro on the account that owns the key. Last.fm says: %s",
-                 f->error);
-    else if (fm_refused(f, http))
-        snprintf(said, n, "Last.fm needs Pro on the account that owns the key (HTTP %ld)", http);
-    else if (f->error[0])
-        snprintf(said, n, "Last.fm: %s", f->error);
-    else if (http >= 500)
-        snprintf(said, n, "Last.fm didn't answer (HTTP %ld)", http);
-    else
-        snprintf(said, n, "Last.fm has no top artists for you yet");
-}
-
-/* Last.fm's similar artists to user's top ones, scored by how similar and to how high a top
- * artist; the top artists themselves are items too, marked top, so their songs stay out. */
-void net_lastfm(const char *user, const char *key, net_t *out) {
+/* The user's top artists names[0..n) (most played first) as MusicBrainz names them, and each's
+ * similar artists from ListenBrainz's labs into out, scored by how similar and to how high a top
+ * artist; the top artists themselves are items too, marked top, so their songs stay out. Said
+ * when there are none, and why. */
+void net_similar(char (*names)[96], int n, net_t *out) {
     body_t b = { 0 };
-    fm_t f = { out, { { 0 } }, "", "", 0, 0, 0, 0 };
     void *c = handle(&b);
-    char url[1024], *u = c ? curl_easy_escape(c, user, 0) : 0;
+    char url[1280], err[120] = "";
+    int resolved = 0, answered = 0; /* an artist MusicBrainz names; a ListenBrainz reply read */
     memset(out, 0, sizeof *out);
-    out->v = calloc(FM_ITEMS, sizeof *out->v);
-    if (!out->v || !u) {
+    out->v = calloc(SIM_ITEMS, sizeof *out->v);
+    if (!out->v || !c) {
         snprintf(out->said, sizeof out->said, "Not enough memory");
-    } else if (!*key) {
-        snprintf(out->said, sizeof out->said, "This Mixtape has no Last.fm API key");
     } else {
-        snprintf(url, sizeof url, FM_URL "%s&method=user.gettopartists&limit=%d&user=%s", FM_SITE,
-                 key, FM_TOP * 2, u);
-        long code = get(c, url, &b);
-        if (b.p) json_walk(b.p, fm_top, &f);
-        if (!code)
-            snprintf(out->said, sizeof out->said, "Can't reach Last.fm");
-        else if (!f.ntop)
-            fm_said(out->said, sizeof out->said, &f, code);
-        long http = 0;
-        int answered = 0;
-        for (int r = 0; r < f.ntop && r < FM_TOP; ++r) {
-            char *a = curl_easy_escape(c, f.names[r], 0);
-            snprintf(url, sizeof url,
-                     FM_URL "%s&method=artist.getsimilar&limit=30&autocorrect=1&artist=%s", FM_SITE,
-                     key, a ? a : "");
-            curl_free(a);
-            f.rank_weight =
-                1 / (1 + 0.25f * (float)r); /* the top artist's similar ones count most */
-            if (a && (http = get(c, url, &b)) == 200) ++answered;
-            if (a && b.p) json_walk(b.p, http == 200 ? fm_similar : fm_top, &f);
+        for (int r = 0; r < n; ++r) {
+            mb_t m = { 0 };
+            char e[200], q[256], *qe;
+            m.want = norm_hash(names[r], 0);
+            phrase(e, sizeof e, names[r]);
+            snprintf(q, sizeof q, "artist:\"%s\"", e);
+            qe = curl_easy_escape(c, q, 0);
+            snprintf(url, sizeof url, "%s/ws/2/artist/?fmt=json&limit=5&query=%s", MB_SITE,
+                     qe ? qe : "");
+            curl_free(qe);
+            long code = get(c, url, &b);
+            if (!code) {
+                if (!err[0]) snprintf(err, sizeof err, "Can't reach MusicBrainz");
+                break;
+            }
+            if (code != 200) {
+                if (!err[0]) snprintf(err, sizeof err, "MusicBrainz didn't answer (%ld)", code);
+                continue;
+            }
+            if (b.p) json_walk(b.p, mb_artist, &m);
+            if (!m.mbid[0]) continue; /* MusicBrainz names no such artist */
+            ++resolved;
+            snprintf(url, sizeof url, "%s/similar-artists/json?artist_mbids=%s&algorithm=%s",
+                     LABS_SITE, m.mbid, SIM_ALG);
+            code = get(c, url, &b);
+            if (!code) {
+                if (!err[0]) snprintf(err, sizeof err, "Can't reach ListenBrainz");
+                break;
+            }
+            sim_t s = { 0 };
+            if (code != 200) {
+                if (!err[0]) snprintf(err, sizeof err, "ListenBrainz didn't answer (%ld)", code);
+                continue;
+            }
+            if (!b.p || !json_walk(b.p, sim_cb, &s)) {
+                if (!err[0]) snprintf(err, sizeof err, "ListenBrainz didn't say what's similar");
+                continue;
+            }
+            ++answered;
+            float best = 0, rank = 1 / (1 + 0.25f * (float)r); /* the top artist's count most */
+            for (int i = 0; i < s.n; ++i)
+                if (s.scores[i] > best) best = s.scores[i];
+            for (int i = 0; best > 0 && i < s.n; ++i) { /* relative to its best, as a match */
+                item_t *it = item_at(out, norm_hash(s.names[i], 0), s.names[i]);
+                if (it) it->score += s.scores[i] / best * rank;
+            }
         }
-        for (int r = 0; r < f.ntop; ++r) { /* the user's own, which stay out */
-            item_t *it = item_at(out, norm_hash(f.names[r], 0), f.names[r]);
+        for (int r = 0; r < n; ++r) { /* the user's own, which stay out */
+            item_t *it = item_at(out, norm_hash(names[r], 0), names[r]);
             if (it) it->top = 1;
         }
-        if (f.ntop && out->n == f.ntop) {
-            if (answered)
-                snprintf(out->said, sizeof out->said, "Last.fm found no similar artists");
-            else
-                fm_said(out->said, sizeof out->said, &f, http);
-        }
+        if (answered && out->n == n)
+            snprintf(out->said, sizeof out->said,
+                     "ListenBrainz has no similar artists for them yet");
+        else if (!answered && err[0])
+            snprintf(out->said, sizeof out->said, "%s", err);
+        else if (!answered && !resolved)
+            snprintf(out->said, sizeof out->said, "MusicBrainz doesn't know your artists");
     }
-    curl_free(u);
     if (c) curl_easy_cleanup(c);
     free(b.p);
 }

@@ -1,7 +1,7 @@
 # Mixtape for the Shanling Q2. `make` builds the card app into dist/.mixtape/ and dist/mixtape.zip
 # (needs the Q2 sysroot and a Q2 Pod rootfs for the device's libcurl and libsqlite3, see README);
 # `make check` runs the host checks under ASan and UBSan, and the parity check against the
-# desktop indexer (Python 3, numpy and ffmpeg). LASTFM_API_KEY=… builds a Last.fm key in.
+# desktop indexer (Python 3, numpy and ffmpeg).
 SYSROOT ?= $(HOME)/.cache/q2/sysroot
 ROOTFS ?= $(lastword $(sort $(wildcard $(HOME)/git/q2/q2-pod/dist/release-*/build/rootfs.squashfs)))
 CC_Q2 = clang -D_GNU_SOURCE --target=mipsel-linux-gnu --sysroot=$(SYSROOT) -march=mips32r2 -mabi=32 -mfp64 -mnan=2008 -mabs=2008
@@ -22,14 +22,6 @@ $(DEVLIBS):
 	unsquashfs -q -f -d build/rootfs "$(ROOTFS)" usr/lib/libcurl.so.4 usr/lib/libcurl.so.4.7.0 \
 	    usr/lib/libsqlite3.so.0 usr/lib/libsqlite3.so.0.8.6 >/dev/null
 
-# The key goes in a header of its own, rewritten only when it changes, so it is never echoed.
-build/key.h: FORCE
-	@mkdir -p build
-	@printf '#define LASTFM_API_KEY "%s"\n' "$(LASTFM_API_KEY)" > build/key.h.new
-	@cmp -s build/key.h.new build/key.h || mv build/key.h.new build/key.h; rm -f build/key.h.new
-build/q2/net.o: src/net.c src/mixtape.h build/key.h
-	@mkdir -p build/q2
-	$(CC_Q2) $(CFLAGS) $(LFS) -include build/key.h -c $< -o $@
 build/q2/crt-q2.o: src/crt-q2.c
 	@mkdir -p build/q2
 	$(CC_Q2) $(CFLAGS) -c $< -o $@
@@ -70,4 +62,4 @@ check: build/host/check build/host/q2-mixtape
 
 clean:
 	rm -rf build dist
-.PHONY: all check clean FORCE
+.PHONY: all check clean

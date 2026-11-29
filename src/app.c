@@ -1,7 +1,7 @@
 /* The app: Mixtape's pages over Q2SPOT/1 (Q2 Pod's docs/librespot.md) on its socket, one request a
  * connection. A mix is crafted when its page opens and kept until another is, so the page's
  * 2 s refresh, a strike or a re-roll see the same one; Play hands it to Q2 Pod's Stream mode as
- * an .m3u, Save as Playlist to its Library update. Last.fm and ListenBrainz are asked on a
+ * an .m3u, Save as Playlist to its Library update. MusicBrainz and ListenBrainz are asked on a
  * worker thread while the page says so; listening is a child process (scan.c). */
 #include "mixtape.h"
 #include <dirent.h>
@@ -128,9 +128,9 @@ static int cut(const char *s, int max) {
 
 /* ---- Accounts ----------------------------------------------------------------------------- */
 
-static void account(int lb, char *out, unsigned size) {
+static void account(char *out, unsigned size) {
+    const char *key = "listenbrainz=";
     char line[160];
-    const char *key = lb ? "listenbrainz=" : "lastfm=";
     FILE *f = fopen(R(ACCOUNTS), "rb");
     out[0] = 0;
     while (f && fgets(line, sizeof line, f))
@@ -140,16 +140,14 @@ static void account(int lb, char *out, unsigned size) {
         }
     if (f) fclose(f);
 }
-static int account_set(int lb, const char *name) {
-    char other[80], text[200], clean[80];
+static int account_set(const char *name) {
+    char text[200], clean[80];
     unsigned k = 0;
     for (const char *s = name; *s && k + 1 < sizeof clean; ++s)
         if ((unsigned char)*s >= ' ' && (k || *s != ' ')) clean[k++] = *s;
     while (k && clean[k - 1] == ' ') --k;
     clean[k] = 0;
-    account(!lb, other, sizeof other);
-    int n = snprintf(text, sizeof text, "lastfm=%s\nlistenbrainz=%s\n", lb ? other : clean,
-                     lb ? clean : other);
+    int n = snprintf(text, sizeof text, "listenbrainz=%s\n", clean);
     mkdir(R(APP_DIR), 0755);
     return put_file(R(ACCOUNTS), text, (size_t)n);
 }
@@ -225,8 +223,9 @@ static int scan_read(scan_t *s) {
 static struct {
     pthread_t t;
     volatile int running, done;
-    int lb;
-    char key[160], user[80], api[64]; /* key: the mix's and the username, what was asked */
+    int lb, nnames;
+    char key[160], user[80]; /* key: the mix's and the username, what was asked */
+    char names[SIM_TOP][96]; /* the most played artists, the similar ones asked for */
     net_t res;
 } nw;
 static void *net_worker(void *unused) {
@@ -234,7 +233,7 @@ static void *net_worker(void *unused) {
     if (nw.lb)
         net_listenbrainz(nw.user, &nw.res);
     else
-        net_lastfm(nw.user, nw.api, &nw.res);
+        net_similar(nw.names, nw.nnames, &nw.res);
     __sync_synchronize(); /* the result written before done says so */
     nw.done = 1;
     return 0;
@@ -313,13 +312,14 @@ static const group_t *group_of(const group_t *g, int n, unsigned hash) {
     return 0;
 }
 
+/* "lastfm" is Similar Artists' id, kept as Deck and Recent Mixes have it. */
 static int kind_of(const char *arg, unsigned *h) {
     for (int i = 0; i < MIX_SOUND; ++i)
         if (!strcmp(arg, COUNTS[i])) return i;
     if (sscanf(arg, "album %x", h) == 1 || sscanf(arg, "artist %x", h) == 1 ||
         sscanf(arg, "song %u", h) == 1)
         return MIX_SOUND;
-    return !strcmp(arg, "listenbrainz") ? MIX_LB : !strcmp(arg, "lastfm") ? MIX_LASTFM : -1;
+    return !strcmp(arg, "listenbrainz") ? MIX_LB : !strcmp(arg, "lastfm") ? MIX_SIMILAR : -1;
 }
 
 /* A mix's name as its page and Recent Mixes say it: "<seed> and friends" for a sound mix. */
@@ -371,7 +371,7 @@ static int score(void) {
         mx.seeded = !song;
     } else {
         snprintf(mx.name, sizeof mx.name, "%s",
-                 kind == MIX_LB ? "ListenBrainz Picks" : "Last.fm Similar Artists");
+                 kind == MIX_LB ? "ListenBrainz Picks" : "Similar Artists");
         mx_items(v, n, mx.net.v, mx.net.n, kind);
     }
     mx.libgen = lib.gen;
@@ -479,8 +479,20 @@ static void recall(int n) {
         mx.recent = n + 1;
 }
 
-/* The mix for arg made anew into mx: Last.fm's and ListenBrainz's asked for first, unless again
- * (a re-roll's), which makes it from what they said last time. */
+/* The user's most played artists' names into names, most played first: their number. */
+static int similar_names(char (*names)[96]) {
+    unsigned top[SIM_TOP + 1]; /* one more, as Various Artists is no one's to ask about */
+    int n = mx_top_artists(lib.v, lib.n, top, SIM_TOP + 1), k = 0;
+    for (int i = 0; i < n && k < SIM_TOP; ++i) {
+        const group_t *g = group_of(lib.artists, lib.nartists, top[i]);
+        if (g && top[i] != norm_hash("Various Artists", 0))
+            snprintf(names[k++], 96, "%s", lib_str(g->name));
+    }
+    return k;
+}
+
+/* The mix for arg made anew into mx: ListenBrainz's picks, or Similar Artists, asked for first,
+ * unless again (a re-roll's), which makes it from what they said last time. */
 static void craft(const char *arg, int again) {
     unsigned h = 0;
     int kind = kind_of(arg, &h), lb = kind == MIX_LB;
@@ -492,17 +504,28 @@ static void craft(const char *arg, int again) {
         snprintf(mx.said, sizeof mx.said, "Mixtape doesn't know this mix");
         return;
     }
-    if (kind >= MIX_LASTFM && !again) {
-        char user[80], want[160];
-        account(lb, user, sizeof user);
+    if (kind >= MIX_SIMILAR && !again) {
+        char user[80] = "", want[160];
+        if (lb) account(user, sizeof user);
         snprintf(want, sizeof want, "%s %s", arg, user);
         if (nw.done && strcmp(nw.key, want)) net_take(&mx.net); /* another question's answer */
         if (!nw.done) {
             mx.pending = 1;
             if (nw.running) return; /* another's question, then this one's */
+            /* Similar Artists is made from the user's plays: none, and nothing is asked */
+            if (!lb && !lib_load(1)) {
+                mx.pending = 0;
+                snprintf(mx.said, sizeof mx.said, "No Library yet: run Update Library");
+                return;
+            }
+            if (!lb && !(nw.nnames = similar_names(nw.names))) {
+                mx.pending = 0;
+                snprintf(mx.said, sizeof mx.said,
+                         "Play some music first: this mix is made from your plays");
+                return;
+            }
             nw.lb = lb;
             snprintf(nw.user, sizeof nw.user, "%s", user);
-            snprintf(nw.api, sizeof nw.api, "%s", lb ? "" : lastfm_key());
             snprintf(nw.key, sizeof nw.key, "%s", want);
             nw.running = !pthread_create(&nw.t, 0, net_worker, 0);
             if (!nw.running) mx.pending = 0, snprintf(mx.said, sizeof mx.said, "Not enough memory");
@@ -521,7 +544,7 @@ static void craft(const char *arg, int again) {
     mx.len = mx_craft(v, n, mx.list, mx.seeded, target);
     if (kind < MIX_SHUFFLE) mx_flow(v, n, mx.list, mx.len);
     for (int i = 0; i < mx.len; ++i) secs += MX_SECS(v[mx.list[i]].sec);
-    if (!mx.len || (kind < MIX_LASTFM && mx.len < MX_MIN && 2 * secs < target)) {
+    if (!mx.len || (kind < MIX_SIMILAR && mx.len < MX_MIN && 2 * secs < target)) {
         int any = 0, fits = 0; /* songs for it, and whether any is short enough */
         for (int i = 0; i < n; ++i)
             if (v[i].score > 0 && !MX_SHORT(&v[i]))
@@ -631,8 +654,8 @@ static void covers_sync(void) {
     if (pid > 0) covers_pid = pid;
 }
 
-/* The mix's page: Play, its songs (Centre strikes one), Re-roll and Save, then what Last.fm or
- * ListenBrainz recommends that isn't on the card. */
+/* The mix's page: Play, its songs (Centre strikes one), Re-roll and Save, then what Similar Artists
+ * or ListenBrainz recommends that isn't on the card. */
 static void mix_rows(rep_t *r) {
     char ctx[32], sub[300], t[16];
     int kept = 0, struck = 0, total = 0;
@@ -677,7 +700,7 @@ static void mix_rows(rep_t *r) {
             ctx);
     }
     /* the best not found, in order */
-    for (int k = 0; k < FIND_ROWS && r->count < ROWS && mx.kind >= MIX_LASTFM; ++k) {
+    for (int k = 0; k < FIND_ROWS && r->count < ROWS && mx.kind >= MIX_SIMILAR; ++k) {
         int best = -1;
         for (int i = 0; i < mx.net.n; ++i) {
             const item_t *it = &mx.net.v[i];
@@ -706,9 +729,7 @@ static void page_mix(rep_t *r, const char *arg) {
                (!mx.len && !mx.pending))
         craft(arg, 0);
     if (mx.pending) {
-        info(r,
-             mx.kind == MIX_LB ? "Asking ListenBrainz\xe2\x80\xa6" : "Asking Last.fm\xe2\x80\xa6",
-             "");
+        info(r, "Asking ListenBrainz\xe2\x80\xa6", "");
         snprintf(r->msg, sizeof r->msg, "refresh");
         return;
     }
@@ -779,9 +800,9 @@ static void act_reroll(rep_t *r, const char *ctx) {
         snprintf(r->msg, sizeof r->msg, "This Mixtape has changed");
         return;
     }
-    /* ponytail: a recalled Last.fm or ListenBrainz mix keeps no picks to re-roll from; asked again
-     * from its page */
-    if (mx.recent && mx.kind >= MIX_LASTFM) {
+    /* ponytail: a recalled Similar Artists or ListenBrainz mix keeps no picks to re-roll from;
+     * asked again from its page */
+    if (mx.recent && mx.kind >= MIX_SIMILAR) {
         snprintf(r->msg, sizeof r->msg, "Open it from Online to re-roll it");
         return;
     }
@@ -909,7 +930,7 @@ static void page_menu(rep_t *r) {
     row(r, "list", "albums", "From an Album", "Its sound, its era", "");
     row(r, "list", "artists", "From an Artist", "Their sound, and those near it", "");
     row(r, "list", "recent", "Recent Mixes", "Your last five mixes", "");
-    row(r, "list", "online", "Online", "Last.fm and ListenBrainz", "");
+    row(r, "list", "online", "Online", "Similar Artists and ListenBrainz", "");
     row(r, "list", "options", "Options", "Scan Your Music, Mix Length", "");
 }
 
@@ -927,9 +948,10 @@ static void page_options(rep_t *r) {
     row(r, "list", "lengths", "Mix Length", len, "");
 }
 
-/* Online: Last.fm and ListenBrainz, each a row of its own. */
+/* Online: Similar Artists, which needs no account, and ListenBrainz, its own page. */
 static void page_online(rep_t *r) {
-    row(r, "list", "lastfm", "Last.fm", "Its similar artists, from your card", "");
+    row(r, "list", "mix", "Similar Artists", "Artists like your most played, from your plays",
+        "lastfm");
     row(r, "list", "listenbrainz", "ListenBrainz", "Its picks for you, from your card", "");
 }
 
@@ -1153,20 +1175,17 @@ static void page_scan(rep_t *r) {
     info(r, "A computer is quicker", "See github.com/DiamondBond/q2-mixtape");
 }
 
-static void page_account(rep_t *r, int lb) {
+/* ListenBrainz's page: its username, then its picks once there is one. */
+static void page_account(rep_t *r) {
     char user[80];
-    account(lb, user, sizeof user);
+    account(user, sizeof user);
     if (has_cap("field"))
-        row(r, "field", lb ? "lbuser" : "fmuser", "Username:", user[0] ? user : "Not set", "");
+        row(r, "field", "lbuser", "Username:", user[0] ? user : "Not set", "");
     else
         info(r, "Update Q2 Pod to enter a username", "");
-    if (!lb && !*lastfm_key())
-        info(r, "This Mixtape has no Last.fm API key",
-             "Put yours under [LASTFM] API_KEY in .scrobble.ini");
-    else if (user[0])
-        row(r, "list", "mix", lb ? "Recommendations" : "Similar Artists",
-            lb ? "Its picks for you, from your card" : "Artists like your top ones, from your card",
-            lb ? "listenbrainz" : "lastfm");
+    if (user[0])
+        row(r, "list", "mix", "Recommendations", "Its picks for you, from your card",
+            "listenbrainz");
 }
 
 /* The library's song at path, by its key in memory (songtable has no index on paths); -1 for
@@ -1240,16 +1259,16 @@ static void handle(char **a, int n, rep_t *r) {
         page_options(r);
     else if (!strcmp(op, "recent"))
         page_recent(r);
-    else if (!strcmp(op, "lastfm") || !strcmp(op, "listenbrainz"))
-        page_account(r, op[1] == 'i');
-    else if (!strcmp(op, "fmuser") || !strcmp(op, "lbuser")) {
-        if (!account_set(op[0] == 'l', x)) {
+    else if (!strcmp(op, "listenbrainz"))
+        page_account(r);
+    else if (!strcmp(op, "lbuser")) {
+        if (!account_set(x)) {
             snprintf(r->status, sizeof r->status, "error");
             snprintf(r->msg, sizeof r->msg, "Can't write to the card");
         } else {
-            if (!strcmp(mx.key, op[0] == 'l' ? "listenbrainz" : "lastfm"))
+            if (!strcmp(mx.key, "listenbrainz"))
                 mx.key[0] = 0; /* the last user's mix: asked again when opened */
-            page_account(r, op[0] == 'l');
+            page_account(r);
         }
     } else if (!strcmp(op, "more"))
         page_more(r);
@@ -1331,11 +1350,10 @@ static void menu_json(void) {
         printf("%s{\"name\":", i ? "," : ""), jstr(title), printf(",\"sub\":"), jstr(sub);
         printf(",\"key\":"), jstr(key), putchar('}');
     }
-    account(0, user, sizeof user);
-    printf("],\"lastfm\":%s", user[0] ? "true" : "false");
-    account(1, user, sizeof user);
-    printf(",\"listenbrainz\":%s,\"heard\":%d,\"songs\":%d}\n", user[0] ? "true" : "false", heard,
-           songs);
+    account(user, sizeof user);
+    /* Similar Artists needs no account, so it is always on the menu */
+    printf("],\"lastfm\":true,\"listenbrainz\":%s,\"heard\":%d,\"songs\":%d}\n",
+           user[0] ? "true" : "false", heard, songs);
 }
 
 static void played_json(void) {
@@ -1410,20 +1428,21 @@ int mix_main(int argc, char **argv) {
     if (!*op) {
         if (key[0] == 'r')
             recall(atoi(key + 7));
-        else if (craft(key, 0), mx.pending) { /* Last.fm's or ListenBrainz's answer, then the mix */
+        else if (craft(key, 0), mx.pending) { /* the answer, then the mix */
             pthread_join(nw.t, 0), nw.running = 0;
             craft(key, 0);
         }
         return mix_json(), 0;
     }
     int k = kind_of(key, &h);
-    if (k >= MIX_LASTFM && op[0] == 'r') { /* this process has no picks to re-roll from */
-        char user[80];
-        account(k == MIX_LB, user, sizeof user);
-        if (k == MIX_LB)
+    if (k >= MIX_SIMILAR && op[0] == 'r') { /* this process has no picks to re-roll from */
+        char user[80] = "", names[SIM_TOP][96];
+        int n = 0;
+        if (k == MIX_LB) {
+            account(user, sizeof user);
             net_listenbrainz(user, &mx.net);
-        else
-            net_lastfm(user, lastfm_key(), &mx.net);
+        } else if (lib_load(1) && (n = similar_names(names)))
+            net_similar(names, n, &mx.net);
     }
     snprintf(gen, sizeof gen, "%d", ++mx.gen);
     if (!reopen(key, ids, n)) {
