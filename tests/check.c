@@ -525,6 +525,12 @@ static const char *const ANSWERS[][3] = {
       "{\"topartists\":{\"artist\":[{\"name\":\"Artist "
       "300\",\"playcount\":\"50\"},{\"name\":\"Artist 301\"}],"
       "\"@attr\":{\"user\":\"rj\"}}}" },
+    { "user=free", "403", "{\"error\":26,\"message\":\"Pro only\"}" },
+    { "user=plain", "403", "<html>Forbidden</html>" },
+    { "user=down", "503", "" },
+    { "user.gettopartists&limit=20&user=half", "200",
+      "{\"topartists\":{\"artist\":[{\"name\":\"Artist 500\"}]}}" },
+    { "artist=Artist%20500", "403", "{\"error\":26,\"message\":\"Pro only\"}" },
     { "user.gettopartists", "404", "{\"error\":6,\"message\":\"User not found\",\"links\":[]}" },
     { "artist=Artist%20300", "200",
       "{\"similarartists\":{\"artist\":[{\"name\":\"Artist "
@@ -595,6 +601,22 @@ static void check_net(void) {
     free(o.v);
     net_lastfm("ghost", "k", &o);
     CHECK(!strcmp(o.said, "Last.fm: User not found"));
+    free(o.v);
+    net_lastfm("free", "k", &o); /* a refusal, with Last.fm's words */
+    CHECK(!strcmp(o.said,
+                  "Last.fm needs Pro on the account that owns the key. Last.fm says: Pro only") &&
+          !o.n);
+    free(o.v);
+    net_lastfm("plain", "k", &o); /* a refusal with none, by its status */
+    CHECK(!strcmp(o.said, "Last.fm needs Pro on the account that owns the key (HTTP 403)"));
+    free(o.v);
+    net_lastfm("down", "k", &o);
+    CHECK(!strcmp(o.said, "Last.fm didn't answer (HTTP 503)"));
+    free(o.v);
+    net_lastfm("half", "k", &o); /* its top artist named, its similar ones refused */
+    CHECK(!strcmp(o.said,
+                  "Last.fm needs Pro on the account that owns the key. Last.fm says: Pro only") &&
+          o.n == 1);
     free(o.v);
     net_lastfm("rj", "", &o);
     CHECK(!strcmp(o.said, "This Mixtape has no Last.fm API key"));

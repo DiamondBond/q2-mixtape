@@ -40,6 +40,8 @@ While a Mixtape plays, Now Playing's **⋯** has **More Like This**: a mix like 
 
 Last.fm also needs an API key. If this build has none, Mixtape uses the one under `[LASTFM]` `API_KEY` in your card's `.scrobble.ini` (Q2 Pod's scrobbling settings); with neither, the row says so.
 
+From 1 December 2026 Last.fm's top-artist and similar-artist lookups need Last.fm Pro on the account that owns the API key. A key whose account has Pro works as above. With any other key the Last.fm mix says **Last.fm needs Pro on the account that owns the key**, then **Last.fm says:** and its message, or its HTTP status when it sends none. ListenBrainz and the other mixes don't use Last.fm and are unchanged.
+
 ### A mix's page
 
 | Row | Does |

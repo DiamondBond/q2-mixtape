@@ -246,7 +246,7 @@ const char *lastfm_key(void) {
 typedef struct {
     net_t *out;
     char names[FM_TOP * 2][96], error[120], name[96];
-    int ntop;
+    int ntop, code; /* code: Last.fm's error number, 0 for none */
     float rank_weight, match;
 } fm_t;
 static item_t *item_at(net_t *o, unsigned h, const char *name) {
@@ -263,8 +263,8 @@ static void fm_top(void *ctx, int depth, char **keys, const char *v) {
     fm_t *f = ctx;
     if (v && is(keys, depth, 3, "topartists", "artist", "name") && f->ntop < FM_TOP * 2)
         snprintf(f->names[f->ntop++], sizeof *f->names, "%s", v);
-    if (v && is(keys, depth, 1, "message", 0, 0))
-        snprintf(f->error, sizeof f->error, "Last.fm: %s", v);
+    if (v && is(keys, depth, 1, "message", 0, 0)) snprintf(f->error, sizeof f->error, "%s", v);
+    if (v && is(keys, depth, 1, "error", 0, 0)) f->code = atoi(v);
 }
 static void fm_similar(void *ctx, int depth, char **keys, const char *v) {
     fm_t *f = ctx;
@@ -278,11 +278,36 @@ static void fm_similar(void *ctx, int depth, char **keys, const char *v) {
     }
 }
 
+/* Whether Last.fm refused a call, not the user or the moment: an error other than its user not
+ * found (6) and the ones it says to try again (8, 11, 16, 29), or no error and a status that is
+ * neither 2xx nor 5xx. From 1 December 2026 the methods that need Pro are refused with a code and
+ * words not known beforehand, so any other error counts. */
+static int fm_refused(const fm_t *f, long http) {
+    if (f->code)
+        return f->code != 6 && f->code != 8 && f->code != 11 && f->code != 16 && f->code != 29;
+    return http && http != 200 && http < 500;
+}
+/* What Last.fm's reply says when it gives no artists: a refusal's rule, with its own words or its
+ * status; else its own words, a 5xx, or none. */
+static void fm_said(char *said, size_t n, const fm_t *f, long http) {
+    if (fm_refused(f, http) && f->error[0])
+        snprintf(said, n, "Last.fm needs Pro on the account that owns the key. Last.fm says: %s",
+                 f->error);
+    else if (fm_refused(f, http))
+        snprintf(said, n, "Last.fm needs Pro on the account that owns the key (HTTP %ld)", http);
+    else if (f->error[0])
+        snprintf(said, n, "Last.fm: %s", f->error);
+    else if (http >= 500)
+        snprintf(said, n, "Last.fm didn't answer (HTTP %ld)", http);
+    else
+        snprintf(said, n, "Last.fm has no top artists for you yet");
+}
+
 /* Last.fm's similar artists to user's top ones, scored by how similar and to how high a top
  * artist; the top artists themselves are items too, marked top, so their songs stay out. */
 void net_lastfm(const char *user, const char *key, net_t *out) {
     body_t b = { 0 };
-    fm_t f = { out, { { 0 } }, "", "", 0, 0, 0 };
+    fm_t f = { out, { { 0 } }, "", "", 0, 0, 0, 0 };
     void *c = handle(&b);
     char url[1024], *u = c ? curl_easy_escape(c, user, 0) : 0;
     memset(out, 0, sizeof *out);
@@ -299,8 +324,9 @@ void net_lastfm(const char *user, const char *key, net_t *out) {
         if (!code)
             snprintf(out->said, sizeof out->said, "Can't reach Last.fm");
         else if (!f.ntop)
-            snprintf(out->said, sizeof out->said, "%s",
-                     f.error[0] ? f.error : "Last.fm has no top artists for you yet");
+            fm_said(out->said, sizeof out->said, &f, code);
+        long http = 0;
+        int answered = 0;
         for (int r = 0; r < f.ntop && r < FM_TOP; ++r) {
             char *a = curl_easy_escape(c, f.names[r], 0);
             snprintf(url, sizeof url,
@@ -309,14 +335,19 @@ void net_lastfm(const char *user, const char *key, net_t *out) {
             curl_free(a);
             f.rank_weight =
                 1 / (1 + 0.25f * (float)r); /* the top artist's similar ones count most */
-            if (a && get(c, url, &b) == 200 && b.p) json_walk(b.p, fm_similar, &f);
+            if (a && (http = get(c, url, &b)) == 200) ++answered;
+            if (a && b.p) json_walk(b.p, http == 200 ? fm_similar : fm_top, &f);
         }
         for (int r = 0; r < f.ntop; ++r) { /* the user's own, which stay out */
             item_t *it = item_at(out, norm_hash(f.names[r], 0), f.names[r]);
             if (it) it->top = 1;
         }
-        if (f.ntop && out->n == f.ntop)
-            snprintf(out->said, sizeof out->said, "Last.fm found no similar artists");
+        if (f.ntop && out->n == f.ntop) {
+            if (answered)
+                snprintf(out->said, sizeof out->said, "Last.fm found no similar artists");
+            else
+                fm_said(out->said, sizeof out->said, &f, http);
+        }
     }
     curl_free(u);
     if (c) curl_easy_cleanup(c);
