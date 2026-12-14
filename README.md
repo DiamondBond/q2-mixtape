@@ -6,7 +6,7 @@ A card app for the Shanling Q2. Install it from Q2 Pod's App Store, or unzip `mi
 
 ## The mixes
 
-Each mix is as long as **Options → Mix Length** says, from 5 minutes to an hour (45 minutes until you choose; at most 30 songs), and ends as near that length as its songs allow. It is drawn when you open it and kept until you open another, press **Re-roll** or leave Mixtape for ten minutes, with some variety: never the same artist twice in a row, at most two songs by one artist, and at most one from any album but the one it's made from. Songs under a minute are left out, and so are songs over half an hour but the album's or artist's own (a DJ set would be the whole mix), and the tracks of a CUE image: a playlist can only name the whole file.
+Choose a target of 5 to 90 minutes under **Options → Mix Length**. The default is 45 minutes. Each mix uses up to 30 songs and ends as near the target as its songs allow. It is drawn when you open it and kept until you open another, press **Re-roll** or leave Mixtape for ten minutes, with some variety: never the same artist twice in a row, at most two songs by one artist, and at most one from any album but the one it's made from. Songs under a minute are left out, and so are songs over half an hour but the album's or artist's own (a DJ set would be the whole mix), and the tracks of a CUE image: a playlist can only name the whole file.
 
 ```
 Mixtape
@@ -25,7 +25,7 @@ Mixtape
 │   └── ListenBrainz        Username:, then Recommendations
 └── Options
     ├── Scan Your Music     how many songs are heard; Listen Now
-    └── Mix Length          5, 10, 15, 20, 30, 45 or 60 minutes
+    └── Mix Length          5, 10, 15, 20, 30, 45, 60 or 90 minutes
 ```
 
 **Shuffle** draws any songs at random, all but the ones you've given one heart. **Most Played** is a list, not a mix: your most played songs, the most first (Q2 Pod keeps 512 counts), and **Centre** on one makes a mix from that song, as **From a Song** does. **Forgotten Favourites**, **Never Played** and **Deep Cuts** need no listening, any more than Shuffle: they come from Q2 Pod's play counts and your hearts (rated songs and albums count for more, a one-heart song for much less). Q2 Pod keeps counts for 512 songs, so in a big library **Never Played** means none kept. Once your music is heard (below), those three play in sound order, each song leading into the next.

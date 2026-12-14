@@ -420,8 +420,8 @@ static void check_library(void) {
         printf("mix %d: %d songs in %.3f s\n", kind, len, now_s() - t);
     }
     /* Shuffle: any song but a disliked one, a new draw each time, at every length */
-    static const int TARGETS[] = { 300, 600, 1200, 2700, 3600 };
-    for (int k = 0; k < 5; ++k) {
+    static const int TARGETS[] = { 300, 600, 900, 1200, 1800, 2700, 3600, 5400 };
+    for (size_t k = 0; k < sizeof TARGETS / sizeof *TARGETS; ++k) {
         int a[MX_MAX], na, nb, same = 0, target = TARGETS[k];
         mx_counts(lib.v, n, MIX_SHUFFLE);
         na = mx_craft(lib.v, n, a, 0, target);
@@ -1129,8 +1129,14 @@ static void check_app(void) {
 
     /* Mix Length: kept on the card, and the next mix made to it */
     ask(ROOT, &r, "lengths");
-    CHECK(r.rows == 7 && !strcmp(r.f[5][2], "45 minutes") && !strcmp(r.f[5][3], "Chosen") &&
+    CHECK(r.rows == 8 && !strcmp(r.f[5][2], "45 minutes") && !strcmp(r.f[5][3], "Chosen") &&
+          !strcmp(r.f[6][2], "60 minutes") && !strcmp(r.f[7][2], "90 minutes") &&
           !r.f[3][3][0] && !r.head[2][0]);
+    ask(ROOT, &r, "length\t90");
+    ask(ROOT, &r, "mix\tshuffle");
+    int min = 0;
+    CHECK(sscanf(strstr(r.f[0][3], "songs \xc2\xb7 ") + 9, "%d min", &min) == 1 && min >= 87 &&
+          min <= 108);
     ask(ROOT, &r, "length\t20");
     CHECK(!strcmp(r.head[1], "ok") && !r.head[2][0]);
     ask(ROOT, &r, "lengths");
@@ -1140,7 +1146,6 @@ static void check_app(void) {
     free(lf);
     ask(ROOT, &r, "length\t7"); /* not a length offered */
     ask(ROOT, &r, "mix\tshuffle");
-    int min = 0;
     CHECK(sscanf(strstr(r.f[0][3], "songs \xc2\xb7 ") + 9, "%d min", &min) == 1 && min >= 17 &&
           min <= 24);
     char was[MX_MAX][64]; /* Re-roll, nothing struck: a new shuffle */

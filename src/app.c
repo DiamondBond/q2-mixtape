@@ -276,7 +276,7 @@ static const char *const COUNT_EMPTY[] = {
 };
 
 /* How long a mix is, in minutes: one of LENGTHS, kept in LENGTH. */
-static const int LENGTHS[] = { 5, 10, 15, 20, 30, 45, 60 };
+static const int LENGTHS[] = { 5, 10, 15, 20, 30, 45, 60, 90 };
 static int length_min = 45;
 static int length_ok(int m) {
     for (unsigned i = 0; i < sizeof LENGTHS / sizeof *LENGTHS; ++i)

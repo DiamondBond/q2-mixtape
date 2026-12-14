@@ -16,7 +16,7 @@
 
 /* A mix: at most MX_MAX songs; fewer than MX_MIN, and under half the length asked for, is no mix
  * (the recommendation mixes take any). */
-#define MX_MAX 30 /* an hour of two-minute songs */
+#define MX_MAX 30 /* Deck accepts up to 30 song IDs for save and re-roll */
 #define MX_MIN 6
 #define MX_GUESS_S 240 /* a song of unknown length */
 #define MX_SECS(sec) ((sec) > 0 ? (sec) : MX_GUESS_S)
