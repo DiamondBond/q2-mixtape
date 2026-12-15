@@ -11,13 +11,15 @@ LDFLAGS_Q2 = -m elf32ltsmip -e __start --dynamic-linker /lib/ld-linux-mipsn8.so.
              --hash-style=sysv --build-id=none -s
 SRC = src/main.c src/app.c src/mix.c src/lib.c src/scan.c src/net.c
 DIST = dist/.mixtape
-# The Q2's own libraries, linked as it has them: its curl brings TLS, so none is bundled.
-DEVLIBS = build/rootfs/usr/lib/libcurl.so.4 build/rootfs/usr/lib/libsqlite3.so.0
+# Link by filename (-l:): some Q2 builds give SQLite no SONAME, so linking by path
+# would make the loader look for build/rootfs/usr/lib/... from /tmp on the player.
+DEVLIBDIR = build/rootfs/usr/lib
+DEVLIBS = libcurl.so.4 libsqlite3.so.0
 HOST_CFLAGS = -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE -DHOST -fsanitize=address,undefined
 
 all: dist/mixtape.zip
 
-$(DEVLIBS):
+$(DEVLIBS:%=$(DEVLIBDIR)/%) &:
 	@test -f "$(ROOTFS)" || { echo "No rootfs: make ROOTFS=path/to/rootfs.squashfs (a Q2 Pod build's)"; exit 1; }
 	unsquashfs -q -f -d build/rootfs "$(ROOTFS)" usr/lib/libcurl.so.4 usr/lib/libcurl.so.4.7.0 \
 	    usr/lib/libsqlite3.so.0 usr/lib/libsqlite3.so.0.8.6 >/dev/null
@@ -28,10 +30,11 @@ build/q2/crt-q2.o: src/crt-q2.c
 build/q2/%.o: src/%.c src/mixtape.h
 	@mkdir -p build/q2
 	$(CC_Q2) $(CFLAGS) $(LFS) -c $< -o $@
-$(DIST)/q2-mixtape: $(SRC:src/%.c=build/q2/%.o) build/q2/crt-q2.o $(DEVLIBS)
+$(DIST)/q2-mixtape: $(SRC:src/%.c=build/q2/%.o) build/q2/crt-q2.o $(DEVLIBS:%=$(DEVLIBDIR)/%) Makefile
 	@mkdir -p $(DIST)
 	ld.lld $(LDFLAGS_Q2) -o $@ $(filter %.o,$^) $(SYSROOT)/lib/libc.so.6 $(SYSROOT)/lib/libm.so.6 \
-	    $(SYSROOT)/lib/libpthread.so.0 $(SYSROOT)/lib/libgcc_s.so.1 $(DEVLIBS) $(SYSROOT)/lib/ld-linux-mipsn8.so.1
+	    $(SYSROOT)/lib/libpthread.so.0 $(SYSROOT)/lib/libgcc_s.so.1 -L$(DEVLIBDIR) $(DEVLIBS:%=-l:%) \
+	    $(SYSROOT)/lib/ld-linux-mipsn8.so.1
 $(DIST)/q2app: q2app
 	@mkdir -p $(DIST)
 	cp $< $@
@@ -44,6 +47,10 @@ $(ART:%=$(DIST)/%): $(DIST)/%: %
 	@mkdir -p $(DIST)
 	cp $< $@
 dist/mixtape.zip: $(DIST)/q2-mixtape $(DIST)/q2app $(DIST)/run $(ART:%=$(DIST)/%)
+	@deps=$$(LC_ALL=C readelf -d $<) || exit 1; \
+	if echo "$$deps" | grep -E '\(NEEDED\).*/'; then \
+	    echo "Refusing to package a library dependency with a path" >&2; exit 1; \
+	fi
 	cd dist && rm -f mixtape.zip && zip -qX mixtape.zip .mixtape/q2app .mixtape/run .mixtape/q2-mixtape $(ART:%=.mixtape/%)
 	@ls -l $@
 
