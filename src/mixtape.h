@@ -100,8 +100,9 @@ enum { MIX_FORGOTTEN, MIX_NEVER, MIX_DEEP, MIX_SHUFFLE, MIX_SOUND, MIX_SIMILAR, 
 const char *R(const char *path);
 #define PATH_ROOM 1200 /* a song's path (stock keeps 1 KiB) under the root, with ".tmp" */
 #define CARD "/mnt/mmc"
-#define APP_DIR CARD "/.mixtape"
-#define PROF_FILE APP_DIR "/profiles"
+const char *app_path(const char *suffix);
+#define APP_DIR app_path("")
+#define PROF_FILE app_path("/profiles")
 #define DB_FILE "/mnt/data/database.db"
 #define DB_PAGE 500 /* rows a statement: db_page's queries say "limit 500" */
 #define SCAN_FILE "/tmp/q2-mixtape.scan"

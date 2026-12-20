@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Mixtape's desktop indexer: hears the songs on a Q2's card as the Q2 does, many at once, and
-writes the profiles the Q2's Mixtape reads (.mixtape/profiles on the card). The Q2 then hears only
+writes the profiles the Q2's Mixtape reads (profiles in its app folder). The Q2 then hears only
 the songs added or changed since. A CUE image's file is left out, as Mixtape leaves its tracks out.
 
     python3 mixtape_index.py /media/me/Q2CARD
@@ -191,7 +191,7 @@ def write_whole(path, head, records):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Hear a Q2 card's songs for Mixtape's sound mixes.")
     ap.add_argument('card', help="the card's folder (its root), or a copy laid out the same")
-    ap.add_argument('-o', '--out', help='the profiles file (default: CARD/.mixtape/profiles)')
+    ap.add_argument('-o', '--out', help='the profiles file (defaults to the app folder on the card)')
     ap.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 1, help='songs heard at once')
     args = ap.parse_args(argv)
     if not os.path.isdir(args.card):
@@ -200,7 +200,10 @@ def main(argv=None):
         subprocess.run(['ffmpeg', '-version'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except FileNotFoundError:
         sys.exit('ffmpeg is not on PATH')
-    out = args.out or os.path.join(args.card, '.mixtape', 'profiles')
+    app = os.path.join(args.card, '.q2', 'apps', 'mixtape')
+    if not os.path.isfile(os.path.join(app, 'q2-mixtape')):
+        app = os.path.join(args.card, '.mixtape')
+    out = args.out or os.path.join(app, 'profiles')
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     known, records = read_profiles(out)
     head = HEAD.pack(MAGIC, VERSION, RECORD.size, 0)

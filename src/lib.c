@@ -37,6 +37,15 @@ int sqlite3_finalize(sqlite3_stmt *);
 
 lib_t lib;
 
+/* The player needs the card path too, without a host test's MIXTAPE_ROOT. */
+const char *app_path(const char *suffix) {
+    static char path[PATH_ROOM];
+    const char *dir = getenv("Q2_APP_DIR");
+    if (!dir || !*dir) dir = CARD "/.mixtape";
+    snprintf(path, sizeof path, "%s%s", dir, suffix);
+    return path;
+}
+
 const char *R(const char *path) {
     static char buf[8][PATH_ROOM];
     static unsigned k;

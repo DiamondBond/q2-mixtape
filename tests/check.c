@@ -277,7 +277,7 @@ static void make_library(void) {
     }
 
     /* profiles for 40,000 songs, near their genre's sound, and one record a cut write left */
-    FILE *f = fopen(ROOT PROF_FILE, "wb");
+    FILE *f = fopen(ROOT "/mnt/mmc/.mixtape/profiles", "wb");
     prof_head h = { "", PROF_VERSION, sizeof(prof_t), 0 };
     memcpy(h.magic, PROF_MAGIC, 4);
     CHECK(f && fwrite(&h, sizeof h, 1, f) == 1);
@@ -1060,11 +1060,11 @@ static void check_app(void) {
     CHECK(!rename(ROOT "/mnt/data/away-plays", ROOT "/mnt/data/ringnav-plays"));
     ask(ROOT, &r, "played");
     /* nothing heard (the profiles away): no Today's Mix either */
-    CHECK(!rename(ROOT PROF_FILE, ROOT "/mnt/data/away-profiles"));
+    CHECK(!rename(ROOT "/mnt/mmc/.mixtape/profiles", ROOT "/mnt/data/away-profiles"));
     ask(ROOT, &r, "played");
     ask(ROOT, &r, "menu");
     CHECK(r.rows == 11 && !strcmp(r.f[0][2], "Shuffle"));
-    CHECK(!rename(ROOT "/mnt/data/away-profiles", ROOT PROF_FILE));
+    CHECK(!rename(ROOT "/mnt/data/away-profiles", ROOT "/mnt/mmc/.mixtape/profiles"));
     ask(ROOT, &r, "played");
     snprintf(c, sizeof c, "mix\t%s", r.f[0][4]);
     ask(ROOT, &r, c);
@@ -1420,16 +1420,16 @@ static void check_scan(void) {
 
     /* a newer Mixtape's file: kept as it is, and the page says why nothing was heard */
     size_t n;
-    char *was = slurp(SMALL PROF_FILE, &n), *now;
+    char *was = slurp(SMALL "/mnt/mmc/.mixtape/profiles", &n), *now;
     unsigned v = PROF_VERSION + 1;
     memcpy(was + 4, &v, 4);
-    put(SMALL PROF_FILE, was, n);
+    put(SMALL "/mnt/mmc/.mixtape/profiles", was, n);
     pid = app_start(SMALL, "");
     ask(SMALL, &r, "scanstart");
     for (t = now_s(); find(&r, "Songs heard") < 0 && now_s() - t < 10; usleep(100000))
         ask(SMALL, &r, "scan");
     CHECK(find(&r, "Stopped: update Mixtape first") >= 0);
-    CHECK((now = slurp(SMALL PROF_FILE, 0)) && !memcmp(now, was, n));
+    CHECK((now = slurp(SMALL "/mnt/mmc/.mixtape/profiles", 0)) && !memcmp(now, was, n));
     app_end(pid);
     free(was);
     free(now);
@@ -1476,6 +1476,10 @@ int main(int argc, char **argv) {
         return 0;
     }
     setvbuf(stdout, 0, _IONBF, 0);
+    setenv("Q2_APP_DIR", "/mnt/mmc/.q2/apps/mixtape", 1);
+    CHECK(!strcmp(PROF_FILE, "/mnt/mmc/.q2/apps/mixtape/profiles"));
+    CHECK(!strcmp(app_path("/play.m3u"), "/mnt/mmc/.q2/apps/mixtape/play.m3u"));
+    unsetenv("Q2_APP_DIR");
     check_json();
     check_features();
     check_choosing();

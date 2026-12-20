@@ -24,10 +24,10 @@
 #define PLAY "/tmp/q2-mixtape.play"
 #define PLAYING "/tmp/q2-mixtape.playing" /* the queue's song playing, from Q2 Pod */
 #define LIBRARY "/tmp/q2-mixtape.library"
-#define QUEUE APP_DIR "/play.m3u"
-#define ACCOUNTS APP_DIR "/accounts"
-#define LENGTH APP_DIR "/length"      /* the mixes' length in minutes */
-#define RECENT_FILE APP_DIR "/recent" /* the last mixes made, newest first: a line each */
+#define QUEUE app_path("/play.m3u")
+#define ACCOUNTS app_path("/accounts")
+#define LENGTH app_path("/length")      /* the mixes' length in minutes */
+#define RECENT_FILE app_path("/recent") /* the last mixes made, newest first: a line each */
 #define RECENT_MAX 5
 #define PLAYLISTS CARD "/_explaylist_data"
 #define REPLY_MAX (64 << 10) /* Q2SPOT/1's limits */
@@ -781,7 +781,7 @@ static void act_play(rep_t *r, const char *ctx) {
     else {
         int k = stamp(line, sizeof line);
         k += snprintf(line + k, sizeof line - (size_t)k, " %s\n", QUEUE);
-        if (!put_file(R(PLAY), line, (size_t)k))
+        if (k >= (int)sizeof line || !put_file(R(PLAY), line, (size_t)k))
             snprintf(r->msg, sizeof r->msg, "Can't start the Mixtape");
     }
     free(t);

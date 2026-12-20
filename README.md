@@ -63,13 +63,13 @@ pip install numpy          # and ffmpeg from your package manager or ffmpeg.org
 python3 mixtape_index.py /path/to/the/card
 ```
 
-Point it at the card's root (in a card reader, or the Q2 as USB storage). It prints how many songs it found and how many it has to hear, then its progress and the time left, and writes `.mixtape/profiles` on the card. Ctrl-C stops it and keeps what was heard; run it again to go on, or after adding music to hear only what's new. A song is known by its path and size, so the Q2 and the computer share the file; a renamed or moved song is heard again. On a Mac, a song whose name has accents may not be recognised, and the Q2 then hears it itself.
+Point it at the card's root (in a card reader, or the Q2 as USB storage). It prints how many songs it found and how many it has to hear, then its progress and the time left, and writes `profiles` in the app folder on the card. Ctrl-C stops it and keeps what was heard; run it again to go on, or after adding music to hear only what's new. A song is known by its path and size, so the Q2 and the computer share the file; a renamed or moved song is heard again. On a Mac, a song whose name has accents may not be recognised, and the Q2 then hears it itself.
 
-If your music lives on the computer laid out as on the card, run it on that folder with `-o /path/to/the/card/.mixtape/profiles`. `-j` sets how many songs are heard at once (all cores by default).
+If your music lives on the computer laid out as on the card, run it on that folder with `-o /path/to/the/card/.q2/apps/mixtape/profiles` (or `-o /path/to/the/card/.mixtape/profiles` before the move). `-j` sets how many songs are heard at once (all cores by default).
 
 ## Files
 
-On the card, in `.mixtape/`: `profiles` (what was heard), `accounts` (your usernames), `length` (Mix Length), `recent` (Recent Mixes) and `play.m3u` (the mix playing). Updates keep them. Saved mixes go to `_explaylist_data/`, as Q2 Pod's playlists do. Removing the app removes `.mixtape/`, profiles included: keep a copy if you'd rather not hear the library again.
+The app keeps the following files in `.q2/apps/mixtape/` or, on older firmware, `.mixtape/`. They include `profiles` (what was heard), `accounts` (your usernames), `length` (Mix Length), `recent` (Recent Mixes) and `play.m3u` (the mix playing). Updates keep them. Saved mixes go to `_explaylist_data/`, as Q2 Pod's playlists do. Removing the app removes the app folder, profiles included: keep a copy if you'd rather not hear the library again.
 
 ## For other apps
 

@@ -3,3 +3,4 @@ search=Album, artist or song
 more=more More Like This
 row=library
 mix=1
+relocatable=1
